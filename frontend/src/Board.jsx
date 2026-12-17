@@ -2,11 +2,12 @@ import { Landmark, Token, money } from './ui.jsx';
 
 const symbols = { start: '↤', chance: '✳', park: '♧', tax: '%', station: '▣', fest: '✦' };
 
-function coordinates(i) {
-  if (i <= 6) return [7, 7 - i];
-  if (i <= 12) return [13 - i, 1];
-  if (i <= 18) return [1, i - 11];
-  return [i - 17, 7];
+/** @returns [y, x] */
+function coordinates(i, size) {
+  if (i <= size * 2) return [size * 2 + 1, size * 2 + 1 - i];
+  if (i <= size * 4) return [size * 4 + 1 - i, 1];
+  if (i <= size * 6) return [1, i - (size * 4 - 1)];
+  return [i - (size * 6 - 1), size * 2 + 1];
 }
 
 export function TileDetails({ catalog, game, index }) {
@@ -61,9 +62,14 @@ export function TileDetails({ catalog, game, index }) {
 
 export default function Board({ catalog, game, onTile }) {
   return (
-    <div className="board">
+    <div className="board" style={{
+      '--grid-size': catalog.board.length / 4 + 1,
+      '--landmark-display': 'block',
+      '--tile-name-font-size': `${(7 * 9) / (catalog.board.length / 4 + 1)}px`,
+      '--tile-small-font-size': `${(7 * 9) / (catalog.board.length / 4 + 1)}px`,
+    }}>
       {catalog.board.map((tile, i) => {
-        const [row, col] = coordinates(i);
+        const [row, col] = coordinates(i, catalog.board.length / 8);
         const lot = tile.kind === 'lot';
         const owner = game.owners[i];
         const landed = game.last_move?.to === i;

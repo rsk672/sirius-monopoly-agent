@@ -1,21 +1,32 @@
 """Правила учебной арены. Один вызов game.apply(action) — одно решение игрока."""
 from dataclasses import dataclass, field
+import tomllib
 
-AREAS = [
-    ("Печатный", "#b17e55", "Типография", "Архив"),
-    ("Портовый", "#4896b3", "Причал", "Верфь"),
-    ("Торговый", "#dc8f45", "Пассаж", "Рынок"),
-    ("Театральный", "#a186bd", "Сцена", "Театр"),
-    ("Зелёный", "#68a77e", "Оранжерея", "Ботсад"),
-    ("Деловой", "#647ac1", "Офисы", "Биржа"),
-    ("Музейный", "#da7978", "Галерея", "Музей"),
-    ("Набережная", "#409d99", "Марина", "Маяк"),
-]
-START_CASH = 650
-ROUND_LIMIT = 32
-RENT_MULTIPLIERS = (2, 4, 7)  # Полный район, на этом участке 0, 1 или 2 дома.
+with open("config.toml", 'rb') as file:
+    conf = tomllib.load(file)
+
+for entry in conf["imports"]:
+    try:
+        with open(conf["imports"][entry], 'rb') as file:
+            extras = tomllib.load(file)
+            conf.update(extras)
+    except FileNotFoundError:
+        print("Отсутствует импортированный файл:", conf["imports"][entry])
+
+AREAS = []
+AREA = conf["config"]["area"]
+
+for area in conf["areas"][AREA]:
+    AREAS.append([area] + conf["areas"][AREA][area])
+
+START_CASH = conf["config"]["start_cash"]
+ROUND_LIMIT = conf["config"]["round_limit"]
+RENT_MULTIPLIERS = conf["config"]["rent_multipliers"]
 UINT32 = 0xFFFFFFFF
 
+BASE_PRICE = conf["config"]["base_price"]
+GROUP_MODIFIER = conf["config"]["group_modifier"]
+SIDE_MODIFIER = conf["config"]["side_modifier"]
 
 @dataclass(frozen=True)
 class Tile:
@@ -27,6 +38,7 @@ class Tile:
     base: int = 0
     build: int = 0
 
+BOARD_SIZE = conf["config"]["board_size"]
 
 def make_board():
     corners = [("Старт", "start"), ("Событие", "chance"), ("Сквер", "park"),
@@ -35,9 +47,9 @@ def make_board():
     board = []
     for group, area in enumerate(AREAS):
         board.append(Tile(*corners[group]))
-        for side in range(2):
-            board.append(Tile(area[2 + side], "lot", group, 3 * group + 2 - side,
-                              80 + 20 * group + 10 * side, 12 + 3 * group + 2 * side,
+        for side in range(BOARD_SIZE):
+            board.append(Tile(area[2 + side], "lot", group, (BOARD_SIZE + 1) * group + BOARD_SIZE - side,
+                              BASE_PRICE + GROUP_MODIFIER * group + SIDE_MODIFIER * side, 12 + (BOARD_SIZE + 1) * group + BOARD_SIZE * side,
                               50 + 10 * group))
     return tuple(board)
 
@@ -124,7 +136,7 @@ class Game:
     def developable(self, player):
         return [i for i, tile in enumerate(BOARD)
                 if self.owners[i] == player.id == self.owners[tile.mate]
-                and self.levels[i] < 2 and self.levels[i] <= self.levels[tile.mate]
+                and self.levels[i] < BOARD_SIZE and self.levels[i] <= self.levels[tile.mate]
                 and player.cash >= tile.build]
 
     def sale_lots(self, player):

@@ -340,7 +340,7 @@ small {
 }
 .board {
   display: grid;
-  grid-template: repeat(7, minmax(0, 1fr)) / repeat(7, minmax(0, 1fr));
+  grid-template: repeat(var(--grid-size), minmax(0, 1fr)) / repeat(var(--grid-size), minmax(0, 1fr));
   gap: 3px;
   padding: 5px;
   background: #304941;
@@ -398,7 +398,7 @@ small {
   font-size: 10px;
 }
 .city {
-  grid-area: 2/2/7/7;
+  grid-area: 2/2/var(--grid-size)/var(--grid-size);
   position: relative;
   background: #ccdfd3 url('/town.svg') center / cover;
 }
@@ -625,10 +625,10 @@ dialog label {
     border-top-width: 3px;
   }
   .tile b {
-    font-size: 9px;
+    font-size: var(--tile-name-font-size);
   }
   .tile small {
-    font-size: 9px;
+    font-size: var(--tile-small-font-size);
   }
   .pawns .token {
     width: 10px;
@@ -667,7 +667,7 @@ aside .feed li {
 
 /* Иллюстрации районов образуют один атлас 4 × 4. */
 .landmark {
-  display: block;
+  display: var(--landmark-display);
   aspect-ratio: 1;
   background: url('/landmarks.webp') no-repeat;
   background-size: 400% 400%;

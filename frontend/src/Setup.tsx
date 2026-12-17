@@ -1,11 +1,19 @@
-import { Token, money } from './ui.jsx';
+import type { FormEvent } from 'react';
+import type { Catalog, Requests } from './types';
+import { Token, money } from './ui';
 
-export default function Setup({ catalog, busy, onStart }) {
-  function start(event) {
+type SetupProps = {
+  catalog: Catalog;
+  busy: boolean;
+  onStart: (options: Requests['new']) => void;
+};
+
+export default function Setup({ catalog, busy, onStart }: SetupProps) {
+  function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     onStart({
-      bot: form.get('bot'),
+      bot: String(form.get('bot')),
       seed: Number(form.get('seed')),
       bot_params: { reserve: Number(form.get('reserve')) },
     });

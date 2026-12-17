@@ -1,13 +1,15 @@
 import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
+import type { Tile } from './types';
 
 const formatter = new Intl.NumberFormat('ru-RU');
-export const money = (n) => formatter.format(n) + '\u00a0₽';
+export const money = (n: number) => formatter.format(n) + '\u00a0₽';
 
-export function Token({ id }) {
+export function Token({ id }: { id: number }) {
   return <span className={'token tone-' + id} aria-hidden="true">{id + 1}</span>;
 }
 
-export function Landmark({ tile, index }) {
+export function Landmark({ tile, index }: { tile: Tile; index: number }) {
   const slot = 2 * tile.group + Number(index > tile.mate);
   return (
     <span
@@ -20,10 +22,11 @@ export function Landmark({ tile, index }) {
   );
 }
 
-export function Dialog({ onClose, children }) {
-  const ref = useRef(null);
+export function Dialog({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = ref.current;
+    if (!element) return;
     element.showModal();
     return () => element.close();
   }, []);

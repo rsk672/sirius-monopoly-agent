@@ -1,5 +1,9 @@
+import type { Catalog, Game, Requests } from './types';
+
 // Запросы к серверу в play.py. Тело запроса и ответ передаём как JSON.
-export async function api(path, body) {
+export function api(path: 'catalog'): Promise<Catalog>;
+export function api<P extends keyof Requests>(path: P, body: Requests[P]): Promise<Game>;
+export async function api(path: string, body?: object) {
   const options = body ? {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

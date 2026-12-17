@@ -1,15 +1,28 @@
-import { Landmark, Token, money } from './ui.jsx';
+import { Landmark, Token, money } from './ui';
+import type { Catalog, Game } from './types';
+
+declare module 'react' {
+  interface CSSProperties {
+    '--stripe'?: string;
+  }
+}
+
+type BoardProps = {
+  catalog: Catalog;
+  game: Game;
+  onTile: (index: number) => void;
+};
 
 const symbols = { start: '↤', chance: '✳', park: '♧', tax: '%', station: '▣', fest: '✦' };
 
-function coordinates(i) {
+function coordinates(i: number) {
   if (i <= 6) return [7, 7 - i];
   if (i <= 12) return [13 - i, 1];
   if (i <= 18) return [1, i - 11];
   return [i - 17, 7];
 }
 
-export function TileDetails({ catalog, game, index }) {
+export function TileDetails({ catalog, game, index }: { catalog: Catalog; game: Game; index: number }) {
   const t = catalog.board[index],
     owner = game.owners[index];
   const info = {
@@ -59,7 +72,7 @@ export function TileDetails({ catalog, game, index }) {
   );
 }
 
-export default function Board({ catalog, game, onTile }) {
+export default function Board({ catalog, game, onTile }: BoardProps) {
   return (
     <div className="board">
       {catalog.board.map((tile, i) => {
@@ -81,7 +94,7 @@ export default function Board({ catalog, game, onTile }) {
             {lot && <Landmark tile={tile} index={i} />}
             <b>{tile.name}</b>
             <small>
-              {lot ? money(owner < 0 ? tile.price : game.view.rent[i]) : symbols[tile.kind]}
+              {tile.kind === 'lot' ? money(owner < 0 ? tile.price : game.view.rent[i]) : symbols[tile.kind]}
               {' ▪'.repeat(game.levels[i])}
             </small>
             {owner >= 0 && <i className={`owner tone-${owner}`} title={game.players[owner].name} />}

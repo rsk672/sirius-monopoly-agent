@@ -5,3 +5,4 @@ __pycache__/
 *.csv
 .DS_Store
 frontend/node_modules/
+private/

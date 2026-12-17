@@ -54,6 +54,7 @@ export default function App({ catalog }) {
           </div>
           <button className="rules" onClick={() => setModal({ kind: 'rules' })}>Правила ↗</button>
           {game && <button className="light" disabled={busy} onClick={() => setGame(null)}>Новая игра</button>}
+          <button className="light" onClick={() => document.body.classList.toggle("dark")}>Тема</button>
         </div>
       </header>
       <main className="shell">

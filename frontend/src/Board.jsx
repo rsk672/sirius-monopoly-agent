@@ -4,10 +4,10 @@ const symbols = { start: '↤', chance: '✳', park: '♧', tax: '%', station: '
 
 /** @returns [y, x] */
 function coordinates(i, size) {
-  if (i <= size * 2) return [size * 2 + 1, size * 2 + 1 - i];
-  if (i <= size * 4) return [size * 4 + 1 - i, 1];
-  if (i <= size * 6) return [1, i - (size * 4 - 1)];
-  return [i - (size * 6 - 1), size * 2 + 1];
+  if (i <= size - 1) return [size, size - i];
+  if (i <= size * 2 - 2) return [size * 2 - 1 - i, 1];
+  if (i <= size * 3 - 3) return [1, i - (size * 2 - 3)];
+  return [i - (size * 3 - 4), size];
 }
 
 export function TileDetails({ catalog, game, index }) {
@@ -30,13 +30,13 @@ export function TileDetails({ catalog, game, index }) {
     );
   return (
     <>
-      <div className="deed-art" style={{ '--stripe': catalog.AREAS[t.group][1] }}>
+      <div className="deed-art" style={{ '--stripe': t.color }}>
         <Landmark tile={t} index={index} />
       </div>
       <h2>{t.name}</h2>
-      <p>
-        Район «{catalog.AREAS[t.group][0]}» · пара с участком «{catalog.board[t.mate].name}».
-      </p>
+      {/*<p>
+        Район «{t.neighborhood}» · пара с участком «{catalog.board[t.mate].name}».
+      </p>*/}
       <dl>
         <dt>Покупка / один дом</dt>
         <dd>
@@ -63,13 +63,13 @@ export function TileDetails({ catalog, game, index }) {
 export default function Board({ catalog, game, onTile }) {
   return (
     <div className="board" style={{
-      '--grid-size': catalog.board.length / 4 + 1,
+      '--grid-size': catalog.board_size,
       '--landmark-display': 'block',
-      '--tile-name-font-size': `${(7 * 9) / (catalog.board.length / 4 + 1)}px`,
-      '--tile-small-font-size': `${(7 * 9) / (catalog.board.length / 4 + 1)}px`,
+      '--tile-name-font-size': `${(7 * 9) / (catalog.board_size)}px`,
+      '--tile-small-font-size': `${(7 * 9) / (catalog.board_size)}px`,
     }}>
       {catalog.board.map((tile, i) => {
-        const [row, col] = coordinates(i, catalog.board.length / 8);
+        const [row, col] = coordinates(i, catalog.board_size);
         const lot = tile.kind === 'lot';
         const owner = game.owners[i];
         const landed = game.last_move?.to === i;
@@ -81,7 +81,7 @@ export default function Board({ catalog, game, onTile }) {
             onClick={() => onTile(i)}
             style={{
               gridArea: `${row}/${col}`,
-              '--stripe': lot ? catalog.AREAS[tile.group][1] : '#e4c975',
+              '--stripe': lot ? tile.color : '#e4c975',
             }}
           >
             {lot && <Landmark tile={tile} index={i} />}

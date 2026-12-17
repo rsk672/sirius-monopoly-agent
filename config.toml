@@ -1,24 +1,52 @@
 [config]
-area = "default"
-start_cash = 5000000
+map = "original"
+start_cash = 1500
 round_limit = 32
-# Должен быть хотя бы board_size.
-rent_multipliers = [1, 3, 9, 11, 13, 15, 17]
-board_size = 4
-
-base_price = 1000000
-group_modifier = 200000
-side_modifier = 100000
 
 [imports]
 # custom = "custom.toml"
 
-[areas.default]
-"Печатный" = ["#b17e55", "Типография", "Архив", "Издательство", "Библиотека", "Книжный дом", "Редакция"]
-"Портовый" = ["#4896b3", "Причал", "Верфь", "Таможня", "Док", "Склад", "Терминал"]
-"Торговый" = ["#dc8f45", "Пассаж", "Рынок", "Универмаг", "Лавка", "Ярмарка", "Гастроном"]
-"Театральный" = ["#a186bd", "Сцена", "Театр", "Филармония", "Консерватория", "Амфитеатр", "Опера"]
-"Зелёный" = ["#68a77e", "Оранжерея", "Ботсад", "Парк", "Теплица", "Сквер", "Розарий"]
-"Деловой" = ["#647ac1", "Офисы", "Биржа", "Банк", "Бизнес-центр", "Небоскрёб", "Штаб-квартира"]
-"Музейный" = ["#da7978", "Галерея", "Музей", "Выставка", "Планетарий", "Вернисаж", "Арт-центр"]
-"Набережная" = ["#409d99", "Марина", "Маяк", "Яхт-клуб", "Променад", "Пирс", "Лодочная станция"]
+[maps.original]
+size = 11
+tiles = [
+    { type = "start", name = "Go" },
+    { type = "lot", color = "#a0552e", name = "Mediterranean Avenue", group = 1, deed_cost = 60, house_cost = 50, rent = 2, house_1 = 10, house_2 = 30, house_3 = 90, house_4 = 160, hotel = 250 },
+    { type = "community_chest", name = "Community Chest" },
+    { type = "lot", color = "#a0552e", name = "Baltic Avenue", group = 1, deed_cost = 60, house_cost = 50, rent = 4, house_1 = 20, house_2 = 60, house_3 = 180, house_4 = 320, hotel = 450 },
+    { type = "income_tax", name = "Income Tax" },
+    { type = "lot", color = false, name = "Reading Railroad", group = 2 },
+    { type = "lot", color = "#aee0fc", name = "Oriental Avenue", group = 3, deed_cost = 100, house_cost = 50, rent = 6, house_1 = 30, house_2 = 90, house_3 = 270, house_4 = 400, hotel = 550 },
+    { type = "chance", name = "Chance" },
+    { type = "lot", color = "#aee0fc", name = "Vermont Avenue", group = 3, deed_cost = 100, house_cost = 50, rent = 6, house_1 = 30, house_2 = 90, house_3 = 270, house_4 = 400, hotel = 550 },
+    { type = "lot", color = "#aee0fc", name = "Connecticut Avenue", group = 3, deed_cost = 120, house_cost = 50, rent = 8, house_1 = 40, house_2 = 100, house_3 = 300, house_4 = 450, hotel = 600 },
+    { type = "jail", name = "Jail" },
+    { type = "lot", color = "#d83b96", name = "St. Charles Place", group = 4, deed_cost = 140, house_cost = 100, rent = 10, house_1 = 50, house_2 = 150, house_3 = 450, house_4 = 625, hotel = 750 },
+    { type = "lot", color = false, name = "Electric Company", group = 5 },
+    { type = "lot", color = "#d83b96", name = "States Avenue", group = 4, deed_cost = 140, house_cost = 100, rent = 10, house_1 = 50, house_2 = 150, house_3 = 450, house_4 = 625, hotel = 750 },
+    { type = "lot", color = "#d83b96", name = "Virginia Avenue", group = 4, deed_cost = 160, house_cost = 100, rent = 12, house_1 = 60, house_2 = 180, house_3 = 500, house_4 = 700, hotel = 900 },
+    { type = "lot", color = false, name = "Pennsylvania Railroad", group = 2 },
+    { type = "lot", color = "#f59733", name = "St. James Place", group = 6, deed_cost = 180, house_cost = 100, rent = 14, house_1 = 70, house_2 = 200, house_3 = 550, house_4 = 750, hotel = 950 },
+    { type = "community_chest", name = "Community Chest" },
+    { type = "lot", color = "#f59733", name = "Tennessee Avenue", group = 6, deed_cost = 180, house_cost = 100, rent = 14, house_1 = 70, house_2 = 200, house_3 = 550, house_4 = 750, hotel = 950 },
+    { type = "lot", color = "#f59733", name = "New York Avenue", group = 6, deed_cost = 200, house_cost = 100, rent = 16, house_1 = 80, house_2 = 220, house_3 = 600, house_4 = 800, hotel = 1000 },
+    { type = "parking", name = "Free Parking" },
+    { type = "lot", color = false, name = "Kentucky Avenue", group = 7, deed_cost = 220, house_cost = 150, rent = 18, house_1 = 90, house_2 = 250, house_3 = 700, house_4 = 875, hotel = 1050 },
+    { type = "chance", name = "Chance" },
+    { type = "lot", color = "#eb1c24", name = "Indiana Avenue", group = 7, deed_cost = 220, house_cost = 150, rent = 18, house_1 = 90, house_2 = 250, house_3 = 700, house_4 = 875, hotel = 1050 },
+    { type = "lot", color = "#eb1c24", name = "Illinois Avenue", group = 7, deed_cost = 240, house_cost = 150, rent = 20, house_1 = 100, house_2 = 300, house_3 = 750, house_4 = 925, hotel = 1100 },
+    { type = "lot", color = false, name = "B. & O. Railroad", group = 2 },
+    { type = "lot", color = "#fdf200", name = "Atlantic Avenue", group = 8, deed_cost = 260, house_cost = 150, rent = 22, house_1 = 110, house_2 = 330, house_3 = 800, house_4 = 975, hotel = 1150 },
+    { type = "lot", color = "#fdf200", name = "Ventnor Avenue", group = 8, deed_cost = 260, house_cost = 150, rent = 22, house_1 = 110, house_2 = 330, house_3 = 800, house_4 = 975, hotel = 1150 },
+    { type = "lot", color = false, name = "Water Works", group = 5 },
+    { type = "lot", color = "#fef221", name = "Marvin Gardens", group = 8, deed_cost = 280, house_cost = 150, rent = 24, house_1 = 120, house_2 = 360, house_3 = 850, house_4 = 1025, hotel = 1200 },
+    { type = "jail", name = "Go To Jail" },
+    { type = "lot", color = "#04ac3d", name = "Pacific Avenue", group = 9, deed_cost = 300, house_cost = 200, rent = 26, house_1 = 130, house_2 = 390, house_3 = 900, house_4 = 1100, hotel = 1275 },
+    { type = "lot", color = "#04ac3d", name = "North Carolina Avenue", group = 9, deed_cost = 300, house_cost = 200, rent = 26, house_1 = 130, house_2 = 390, house_3 = 900, house_4 = 1100, hotel = 1275 },
+    { type = "community_chest", name = "Community Chest" },
+    { type = "lot", color = "#04ac3d", name = "Pennsylvania Avenue", group = 9, deed_cost = 320, house_cost = 200, rent = 28, house_1 = 150, house_2 = 450, house_3 = 1000, house_4 = 1200, hotel = 1400 },
+    { type = "lot", color = false, name = "Short Line", group = 2 },
+    { type = "chance", name = "Chance" },
+    { type = "lot", color = "#0171b9", name = "Park Place", group = 10, deed_cost = 350, house_cost = 200, rent = 35, house_1 = 175, house_2 = 500, house_3 = 1100, house_4 = 1300, hotel = 1500 },
+    { type = "luxury_tax", name = "Luxury Tax" },
+    { type = "lot", color = "#0171b9", name = "Boardwalk", group = 10, deed_cost = 400, house_cost = 200, rent = 50, house_1 = 200, house_2 = 600, house_3 = 1400, house_4 = 1700, hotel = 2000 },
+]

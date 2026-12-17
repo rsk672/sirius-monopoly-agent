@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.env
+.env.*
+*.csv
+.DS_Store
+frontend/node_modules/

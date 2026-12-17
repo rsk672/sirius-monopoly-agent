@@ -1,0 +1,56 @@
+import { Token, money } from './ui.jsx';
+
+export default function Setup({ catalog, busy, onStart }) {
+  function start(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    onStart({
+      bot: form.get('bot'),
+      seed: Number(form.get('seed')),
+      bot_params: { reserve: Number(form.get('reserve')) },
+    });
+  }
+
+  return (
+    <form onSubmit={start}>
+      <section className="hero">
+        <div className="hero-text">
+          <h1>Партия один на один</h1>
+          <p>Покупайте участки, собирайте районы и получайте аренду. Побеждает игрок с большим капиталом.</p>
+          <div className="facts">
+            <span><b>{money(catalog.initial)}</b> на старте</span>
+            <span>до <b>{catalog.cap}</b> раундов</span>
+          </div>
+        </div>
+        <div className="map" role="img" aria-label="План города" />
+      </section>
+      <div className="cards">
+        <article className="seat-card tone-0">
+          <div className="seat-top"><Token id={0} /> Первый ход</div>
+          <h3 className="pick">Вы</h3>
+          <p>Бросьте кубики. Нажмите на участок, чтобы посмотреть его цену и аренду.</p>
+        </article>
+        <article className="seat-card tone-1">
+          <label className="seat-top" htmlFor="bot"><Token id={1} /> Соперник</label>
+          <select className="pick" name="bot" id="bot">
+            {Object.entries(catalog.bots).map(([id, name]) =>
+              <option key={id} value={id}>{name}</option>
+            )}
+          </select>
+          <p>Резерв — сколько денег бот оставляет после покупки или ставки. На аренду и налоги он тратит и резерв.</p>
+        </article>
+      </div>
+      <div className="launch">
+        <div className="config">
+          <label>Начальное число (seed)
+            <input name="seed" type="number" min="0" max="4294967295" defaultValue="42" required />
+          </label>
+          <label>Резерв бота, ₽
+            <input name="reserve" type="number" min="0" step="1" defaultValue="0" required />
+          </label>
+        </div>
+        <button className="primary" disabled={busy}>Начать партию →</button>
+      </div>
+    </form>
+  );
+}

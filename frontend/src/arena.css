@@ -46,7 +46,7 @@ button:disabled {
   cursor: not-allowed;
 }
 .shell {
-  width: min(1196px, 100%);
+  /* width: min(1196px, 100%); */
   padding-inline: clamp(16px, 4vw, 42px);
   margin: auto;
 }

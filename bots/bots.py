@@ -1,8 +1,6 @@
 """Зарегистрированные классы ботов доступны в форме новой партии."""
-from simple_bot import SimpleBot
-
+from bots.simple_bot import SimpleBot
 BOTS = {}
-
 
 def register_bot(code, name, bot_class):
     BOTS[code] = {"name": name, "bot_class": bot_class}

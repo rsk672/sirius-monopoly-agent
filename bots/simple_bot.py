@@ -1,8 +1,9 @@
 """Стратегия покупки участков с заданным денежным резервом."""
 from engine import BOARD
+from bots.base import Player
 
 
-class SimpleBot:
+class SimpleBot(Player):
     def __init__(self, reserve=0):
         if type(reserve) is not int or reserve < 0:
             raise ValueError("Резерв должен быть целым числом от нуля.")
@@ -29,3 +30,4 @@ class SimpleBot:
             return {"type": "reject"}
 
         return {"type": "roll"}
+

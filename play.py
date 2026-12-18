@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from bots import BOTS, bot_step, make_bot
+from bots.bots import BOTS, bot_step, make_bot
 from engine import AREAS, BOARD, BOARD_SIZE, CHANCE_CARDS, CHEST_CARDS, ROUND_LIMIT, START_CASH, Game
 
 ROOT = Path(__file__).parent.resolve()

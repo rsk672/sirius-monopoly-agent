@@ -4,6 +4,10 @@ import type { Catalog, Game } from './types';
 declare module 'react' {
   interface CSSProperties {
     '--stripe'?: string;
+    '--grid-size'?: string,
+    '--landmark-display'?: string,
+    '--tile-name-font-size'?: string,
+    '--tile-small-font-size'?: string,
   }
 }
 
@@ -13,7 +17,15 @@ type BoardProps = {
   onTile: (index: number) => void;
 };
 
-const symbols = { start: '↤', chance: '✳', park: '♧', tax: '%', station: '▣', fest: '✦' };
+const symbols = {
+  start: '↤',
+  chance: '✳',
+  community_chest: '✳',
+  income_tax: '%',
+  luxury_tax: '%',
+  jail: '▣',
+  parking: '♧'
+};
 
 function coordinates(i: number, size: number): number[] {
   if (i <= size - 1) return [size, size - i];
@@ -28,10 +40,12 @@ export function TileDetails({ catalog, game, index }: { catalog: Catalog; game: 
   const info = {
     start: 'Стартовый доход 90 ₽.',
     chance: 'Случайная выплата или сбор от −55 до +65 ₽.',
+    community_chest: 'Случайная выплата или сбор от −55 до +65 ₽.',
     park: 'Здесь можно остановиться бесплатно.',
-    tax: 'Налог 65 ₽.',
-    station: 'Доход 25 ₽.',
-    fest: 'Доход 35 ₽.',
+    income_tax: 'Налог 65 ₽.',
+    luxury_tax: 'Налог 65 ₽.',
+    jail: 'Тюрьма.',
+    parking: 'Здесь можно остановиться бесплатно.',
   };
   if (t.kind !== 'lot')
     return (
@@ -42,7 +56,7 @@ export function TileDetails({ catalog, game, index }: { catalog: Catalog; game: 
     );
   return (
     <>
-      <div className="deed-art" style={{ '--stripe': t.color }}>
+      <div className="deed-art" style={{ '--stripe': t.color ?? '#e4c975' }}>
         <Landmark tile={t} index={index} />
       </div>
       <h2>{t.name}</h2>
@@ -75,7 +89,7 @@ export function TileDetails({ catalog, game, index }: { catalog: Catalog; game: 
 export default function Board({ catalog, game, onTile }: BoardProps) {
   return (
     <div className="board" style={{
-      '--grid-size': catalog.board_size,
+      '--grid-size': catalog.board_size.toString(),
       '--landmark-display': 'block',
       '--tile-name-font-size': `${(7 * 9) / (catalog.board_size)}px`,
       '--tile-small-font-size': `${(7 * 9) / (catalog.board_size)}px`,
@@ -93,7 +107,7 @@ export default function Board({ catalog, game, onTile }: BoardProps) {
             onClick={() => onTile(i)}
             style={{
               gridArea: `${row}/${col}`,
-              '--stripe': lot ? tile.color : '#e4c975',
+              '--stripe': lot ? tile.color ?? '#e4c975' : '#e4c975',
             }}
           >
             {lot && <Landmark tile={tile} index={i} />}

@@ -10,7 +10,7 @@ export function Token({ id }: { id: number }) {
 }
 
 export function Landmark({ tile, index }: { tile: Tile; index: number }) {
-  const slot = 2 * tile.group + Number(index > tile.mate);
+  const slot = 2 * tile.group + 0; //Number(index > tile.mate);
   return (
     <span
       className="landmark"

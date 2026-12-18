@@ -1,17 +1,26 @@
 // Ответ GET /api/catalog. Одинаков для всех партий.
 export type Tile = {
   name: string;
-  kind: 'lot' | 'start' | 'chance' | 'park' | 'tax' | 'station' | 'fest';
+  kind: 'lot'
+      | 'start'
+      | 'community_chest'
+      | 'income_tax'
+      | 'chance'
+      | 'jail'
+      | 'parking'
+      | 'luxury_tax';
   group: number;
-  mate: number;
   price: number;
   base: number;
   build: number;
+  neighborhood: string | null;
+  color: string | null;
+  house_modifiers: number[];
 };
 
 export type Catalog = {
   board: Tile[];
-  AREAS: [name: string, color: string, first: string, second: string][];
+  board_size: number;
   cap: number;
   initial: number;
   bots: Record<string, string>;

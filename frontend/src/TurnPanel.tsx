@@ -104,7 +104,8 @@ export default function TurnPanel({ catalog, game, busy, paused, onPause, onStep
     ? 'Бросьте кубики, чтобы передвинуть фишку.'
     : 'До броска можно распорядиться имуществом.';
   if (game.phase === 'buy' && tile)
-    text = `«${tile.name}» · останется ${money(player.cash - tile.price)}, аренда ${money(tile.base * (game.owners[tile.mate] === player.id ? 2 : 1))}.`;
+    // todo: add back rent calculation
+    text = `«${tile.name}» · останется ${money(player.cash - tile.price)}, аренда ${money(tile.base * 1)}.`;
   if (game.phase === 'buy' && tile && player.cash < tile.price)
     text = 'На покупку «' + tile.name + '» не хватает денег. Начните аукцион.';
   if (game.phase === 'auction' && tile && auction)

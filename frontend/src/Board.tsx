@@ -15,8 +15,7 @@ type BoardProps = {
 
 const symbols = { start: '↤', chance: '✳', park: '♧', tax: '%', station: '▣', fest: '✦' };
 
-/** @returns [y, x] */
-function coordinates(i, size) {
+function coordinates(i: number, size: number): number[] {
   if (i <= size - 1) return [size, size - i];
   if (i <= size * 2 - 2) return [size * 2 - 1 - i, 1];
   if (i <= size * 3 - 3) return [1, i - (size * 2 - 3)];

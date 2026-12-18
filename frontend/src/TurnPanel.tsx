@@ -1,4 +1,6 @@
-import { Landmark, money } from './ui.jsx';
+import type { FormEvent } from 'react';
+import type { Action, Catalog, Game, TableProps, TradeAction } from './types';
+import { Landmark, money } from './ui';
 
 const actionNames = {
   buy: 'Купить',
@@ -13,17 +15,25 @@ const actionNames = {
   counter: 'Встречная цена',
 };
 
-export function TradeForm({ catalog, game, action, onSubmit }) {
+type TradeFormProps = {
+  catalog: Catalog;
+  game: Game;
+  action: TradeAction;
+  onSubmit: (action: Action) => void;
+};
+
+export function TradeForm({ catalog, game, action, onSubmit }: TradeFormProps) {
   const lots = action === 'build' ? game.view.build : game.view.sale;
   const max = game.trade ? game.players[game.trade.from].cash : game.players[game.view.actor].cash;
-  const min = action === 'counter' ? game.trade.price + 1 : 1;
-  function submit(e) {
+  const min = action === 'counter' && game.trade ? game.trade.price + 1 : 1;
+  function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
-    const chosen = { type: action };
-    if (data.has('lot')) chosen.lot = Number(data.get('lot'));
-    if (data.has('price')) chosen.price = Number(data.get('price'));
-    onSubmit(chosen);
+    const lot = Number(data.get('lot'));
+    const price = Number(data.get('price'));
+    if (action === 'build') onSubmit({ type: action, lot });
+    if (action === 'offer') onSubmit({ type: action, lot, price });
+    if (action === 'counter') onSubmit({ type: action, price });
   }
   return (
     <>
@@ -63,7 +73,7 @@ export function TradeForm({ catalog, game, action, onSubmit }) {
   );
 }
 
-export default function TurnPanel({ catalog, game, busy, paused, onPause, onStep, onAction, onModal }) {
+export default function TurnPanel({ catalog, game, busy, paused, onPause, onStep, onAction, onModal }: TableProps) {
   if (game.phase === 'end')
     return (
       <div className="decision">
@@ -87,24 +97,25 @@ export default function TurnPanel({ catalog, game, busy, paused, onPause, onStep
     auction: 'Аукцион',
     reply: 'Переговоры',
   };
-  const lot = game.phase === 'buy' ? player.pos : (game.auction?.lot ?? game.trade?.lot);
-  const tile = catalog.board[lot];
+  const { auction, trade } = game;
+  const lot = game.phase === 'buy' ? player.pos : (auction?.lot ?? trade?.lot);
+  const tile = lot === undefined ? undefined : catalog.board[lot];
   let text = game.view.actions.length === 1
     ? 'Бросьте кубики, чтобы передвинуть фишку.'
     : 'До броска можно распорядиться имуществом.';
-  if (game.phase === 'buy')
+  if (game.phase === 'buy' && tile)
     text = `«${tile.name}» · останется ${money(player.cash - tile.price)}, аренда ${money(tile.base * (game.owners[tile.mate] === player.id ? 2 : 1))}.`;
-  if (game.phase === 'buy' && player.cash < tile.price)
+  if (game.phase === 'buy' && tile && player.cash < tile.price)
     text = 'На покупку «' + tile.name + '» не хватает денег. Начните аукцион.';
-  if (game.phase === 'auction')
-    text = `«${tile.name}» · следующая ставка ${money(game.auction.bid + 10)}.`;
-  if (game.phase === 'reply')
-    text = '«' + tile.name + '» · ' + money(game.trade.price) + '.';
+  if (game.phase === 'auction' && tile && auction)
+    text = `«${tile.name}» · следующая ставка ${money(auction.bid + 10)}.`;
+  if (game.phase === 'reply' && tile && trade)
+    text = '«' + tile.name + '» · ' + money(trade.price) + '.';
 
   if (!human && game.phase === 'roll') text = 'Бот выбирает действие перед броском.';
 
-  function choose(action) {
-    if (['build', 'offer', 'counter'].includes(action)) {
+  function choose(action: Action['type']) {
+    if (action === 'build' || action === 'offer' || action === 'counter') {
       onModal({ kind: 'trade', action });
       return;
     }
@@ -113,7 +124,7 @@ export default function TurnPanel({ catalog, game, busy, paused, onPause, onStep
   }
   return (
     <div className="decision">
-      {tile && (
+      {tile && lot !== undefined && (
         <button
           className="decision-art"
           aria-label={'Карточка участка ' + tile.name}
@@ -130,8 +141,8 @@ export default function TurnPanel({ catalog, game, busy, paused, onPause, onStep
           <>
             {game.view.actions.map((action, i) => {
               let label = actionNames[action];
-              if (action === 'buy') label += ' за ' + money(tile.price);
-              if (action === 'bid') label += ' ' + money(game.auction.bid + 10);
+              if (action === 'buy' && tile) label += ' за ' + money(tile.price);
+              if (action === 'bid' && auction) label += ' ' + money(auction.bid + 10);
               return (
                 <button
                   key={action}
@@ -143,13 +154,13 @@ export default function TurnPanel({ catalog, game, busy, paused, onPause, onStep
                 </button>
               );
             })}
-            {game.phase === 'auction' && player.cash >= game.auction.bid + 50 && (
+            {game.phase === 'auction' && auction && player.cash >= auction.bid + 50 && (
               <button
                 className="light"
                 disabled={busy}
-                onClick={() => onAction({ type: 'bid', amount: game.auction.bid + 50 })}
+                onClick={() => onAction({ type: 'bid', amount: auction.bid + 50 })}
               >
-                Сразу {money(game.auction.bid + 50)}
+                Сразу {money(auction.bid + 50)}
               </button>
             )}
           </>

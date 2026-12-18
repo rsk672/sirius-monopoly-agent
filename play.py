@@ -1,4 +1,4 @@
-"""Локальная игра. Запуск из папки проекта командой python3 play.py."""
+"""Локальный сервер игры. Первый запуск и сборка интерфейса описаны в README.md."""
 import argparse
 import json
 from dataclasses import asdict
@@ -12,6 +12,10 @@ from engine import BOARD, ROUND_LIMIT, START_CASH, Game, BOARD_SIZE
 ROOT = Path(__file__).parent.resolve()
 WEB = ROOT / "web"
 PUBLIC = ROOT / "frontend/public"
+BUILD_HINT = (
+    "API работает. Чтобы собрать интерфейс, откройте второй терминал в папке проекта и выполните команды по очереди.\n\n"
+    "cd frontend\npnpm install --frozen-lockfile\npnpm build\n\nЗатем обновите страницу."
+)
 FILES = {
     "/": (WEB / "index.html", "text/html; charset=utf-8"),
     "/arena.js": (WEB / "arena.js", "text/javascript"),
@@ -98,7 +102,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, catalog())
         elif path in FILES:
             file, mime = FILES[path]
-            self.send_body(200, mime, file.read_bytes())
+            if file.is_file():
+                self.send_body(200, mime, file.read_bytes())
+            elif file.parent == WEB:
+                self.send_body(503, "text/plain; charset=utf-8", BUILD_HINT.encode())
+            else:
+                self.send_error(404)
         else:
             self.send_error(404)
 
@@ -122,6 +131,8 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=18746)
     port = parser.parse_args().port
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+        if not (WEB / "index.html").is_file():
+            print(BUILD_HINT, flush=True)
         print(f"Открой http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()

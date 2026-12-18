@@ -1,8 +1,9 @@
-import Board from './Board.jsx';
-import TurnPanel from './TurnPanel.jsx';
-import { Token, money } from './ui.jsx';
+import Board from './Board';
+import TurnPanel from './TurnPanel';
+import { Token, money } from './ui';
+import type { TableProps } from './types';
 
-export default function Table(props) {
+export default function Table(props: TableProps) {
   const { catalog, game, onModal } = props;
   return (
     <>
@@ -14,7 +15,7 @@ export default function Table(props) {
         <div>
           <Board catalog={catalog} game={game} onTile={index => onModal({ kind: 'tile', index })} />
           <div className="legend">
-            <span>{game.dice
+            <span>{game.dice && game.last_move
               ? 'Бросок ' + game.dice.join(' + ') + ' · ' + catalog.board[game.last_move.to].name
               : 'Все фишки на старте'}</span>
             <span>Seed {game.seed}</span>

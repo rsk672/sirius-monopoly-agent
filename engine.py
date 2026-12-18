@@ -5,11 +5,19 @@ import tomllib
 with open("config.toml", 'rb') as file:
     conf = tomllib.load(file)
 
+def merge_dictionaries (source: dict[str, any], target: dict[str, any]):
+    for key, value in source.items():
+        if type(value) == "dict" and key in target and type(target[key]) == "dict":
+            merge_dictionaries(value, target[key])
+        else:
+            target[key] = value
+
+
 for entry in conf["imports"]:
     try:
         with open(conf["imports"][entry], 'rb') as file:
             extras = tomllib.load(file)
-            conf.update(extras)
+            merge_dictionaries(extras, conf)
     except FileNotFoundError:
         print("Отсутствует импортированный файл:", conf["imports"][entry])
 

@@ -14,26 +14,34 @@ function AssetMark({catalog,tile,index}: {catalog:Catalog;tile:Tile;index:number
 export function Assets({catalog,game,onModal,owner=0}: Pick<TableProps,'catalog'|'game'|'onModal'> & {owner?:number}) {
   const player=game.players[owner];
   const mine=player.kind==='human';
+  const {bank,actor}=game.view;
+  const raisingCash=mine && game.phase==='debt' && actor===owner;
   const lots = game.owners.flatMap((id,i)=>id===owner?[i]:[]);
   return <>
     <h2>{mine?'Ваше имущество':'Имущество · '+player.name}</h2>
     <p>Капитал {money(game.view.worth[owner])}</p>
+    {raisingCash && <p>Не хватает {money(game.debts[0].amount-player.cash)}. Выберите объект для залога или продажи построек.</p>}
     <p>Карточки «Бесплатный выход из тюрьмы» — {player.tokens.length}</p>
     {!lots.length && <p>{mine?'Купите первый объект на поле или на аукционе.':'У игрока пока нет собственности.'}</p>}
     {lots.map(i=>{
       const level=game.levels[i], tile=catalog.board[i];
+      const proceeds=bank.mortgage[i] ?? bank.sell_building[i] ?? bank.sell_group[i];
       return <div key={i} className="asset">
         <button onClick={()=>onModal({kind:'tile',index:i})}>
           <span className="asset-name">{tile.name} <AssetMark catalog={catalog} tile={tile} index={i}/></span>
-          <small>{tile.kind==='lot' && (level===5?'Отель':level?'Домов '+level:'Без построек')+' · '}Рента {tile.kind==='utility'?'по кубикам':money(game.view.rent[i])}</small>
+          {game.mortgaged[i] ? <small>В залоге · Выкуп {money(tile.mortgage+tile.interest)}</small> :
+            <small>{tile.kind==='lot' && (level===5?'Отель':level?'Домов '+level:'Без построек')+' · '}Рента {tile.kind==='utility'?'по кубикам':money(game.view.rent[i])}</small>}
         </button>
+        {raisingCash && proceeds && <button className="light" onClick={()=>onModal({kind:'tile',index:i})}>
+          {bank.mortgage[i]?'Залог':bank.sell_group[i]?'Все постройки':'Продажа'} · +{money(proceeds)}
+        </button>}
         {mine && game.view.actor===owner && game.view.actions.includes('build') && game.view.build.includes(i) &&
           <button className="light" onClick={()=>onModal({kind:'trade',action:'build',lot:i})}>
             {level===4?'Отель':'Дом'} · {money(tile.build)}
           </button>}
       </div>
     })}
-    {mine && <p>Для стройки соберите весь район. Стройте равномерно до броска кубиков.</p>}
+    {mine && !raisingCash && <p>Нажмите на объект для залога, выкупа или продажи построек. В полном районе можно строить несколько раз за ход. Застраивайте улицы равномерно.</p>}
   </>;
 }
 

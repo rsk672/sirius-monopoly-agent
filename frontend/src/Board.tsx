@@ -1,4 +1,4 @@
-import type { Catalog, Game, Tile } from './types';
+import type { Catalog, Game, TableProps, Tile } from './types';
 import { Token, money } from './ui';
 
 const icons: Partial<Record<Tile['kind'],string>> = { start:'←', jail:'▥', parking:'P', go_to_jail:'→', chance:'?', chest:'▣', tax:'%', station:'🚂' };
@@ -12,12 +12,75 @@ function position(i:number) {
 }
 
 function rentLabel(catalog:Catalog, game:Game, i:number) {
+  if (game.mortgaged[i]) return money(0);
   if (catalog.board[i].kind !== 'utility') return money(game.view.rent[i]);
   const both = catalog.board.every((t,j) => t.kind !== 'utility' || game.owners[j] === game.owners[i]);
   return both ? '10 × 🎲' : '4 × 🎲';
 }
 
-export function TileDetails({catalog,game,index}: {catalog:Catalog; game:Game; index:number}) {
+type TileProps = Pick<TableProps,'catalog'|'game'|'busy'|'onAction'> & {index:number};
+
+function BankOptions({catalog,game,index,busy,onAction}: TileProps) {
+  const tile = catalog.board[index];
+  const {bank,actor} = game.view;
+  const pledged = game.mortgaged[index];
+  const level = game.levels[index];
+  const mine = game.owners[index]===actor && game.players[actor].kind==='human';
+  const canManage = mine && ['roll','debt','buy'].includes(game.phase);
+  const repayment = tile.mortgage + tile.interest;
+  return <section className="bank-options" aria-label="Операции с банком">
+    <b>{pledged?'В залоге · без ренты':'Залог '+money(tile.mortgage)} · Выкуп {money(repayment)}</b>
+    {canManage && <>
+      {bank.mortgage[index] && <button className="light" disabled={busy}
+        onClick={()=>onAction({type:'mortgage',lot:index})}>Заложить за {money(tile.mortgage)}</button>}
+      {bank.redeem[index] && <button className="primary" disabled={busy}
+        onClick={()=>onAction({type:'redeem',lot:index})}>Снять залог за {money(repayment)}</button>}
+      {pledged && game.phase==='roll' && !bank.redeem[index] &&
+        <small>Для выкупа не хватает {money(repayment-game.players[actor].cash)}.</small>}
+      {bank.sell_building[index] && <>
+        <button className="light" disabled={busy} onClick={()=>onAction({type:'sell_building',lot:index})}>
+          Продать {level===5?'отель':'дом'} за {money(bank.sell_building[index])}
+        </button>
+        {level===5 && <small>После продажи отеля останутся четыре дома.</small>}
+      </>}
+      {bank.sell_group[index] && <>
+        <small>В банке нет четырёх домов для размена отеля. Можно продать все постройки в районе.</small>
+        <button className="light" disabled={busy} onClick={()=>onAction({type:'sell_group',lot:index})}>
+          Продать все постройки района за {money(bank.sell_group[index])}
+        </button>
+      </>}
+      {!pledged && !bank.mortgage[index] &&
+        <small>Для залога продайте все постройки района, начиная с самых застроенных улиц.</small>}
+    </>}
+  </section>;
+}
+
+function Construction({catalog,game,index,busy,onAction}: TileProps) {
+  const tile = catalog.board[index];
+  const level = game.levels[index];
+  const owner = game.owners[index];
+  const player = game.players[owner];
+  if (player?.kind !== 'human' || level === 5 || game.mortgaged[index] || ['end','debt'].includes(game.phase)) return null;
+  if (game.view.actor !== owner || game.phase !== 'roll') return <p>Строить можно перед своим броском.</p>;
+  if (game.view.actions.includes('build') && game.view.build.includes(index)) {
+    return <>
+      <p>После постройки рента вырастет до {money(tile.rents[level+1])}.</p>
+      <button type="button" className="primary" disabled={busy} onClick={()=>onAction({type:'build',lot:index})}>
+        {level===4?'Купить отель':'Купить дом'} за {money(tile.build)}
+      </button>
+    </>;
+  }
+  const district = catalog.board.flatMap((t,i)=>t.group===tile.group?[i]:[]);
+  if (district.some(i=>game.owners[i]!==owner)) return <p>Для стройки соберите все улицы этого цвета.</p>;
+  if (district.some(i=>game.mortgaged[i])) return <p>Для стройки снимите залог со всех улиц района.</p>;
+  const lower = district.find(i=>game.levels[i]<level);
+  if (lower !== undefined) return <p>Сначала постройте дом на улице «{catalog.board[lower].name}».</p>;
+  if (player.cash < tile.build) return <p>Для стройки не хватает {money(tile.build-player.cash)}.</p>;
+  return <p>В банке закончились {level===4?'отели':'дома'}.</p>;
+}
+
+export function TileDetails(props: TileProps) {
+  const {catalog,game,index} = props;
   const tile = catalog.board[index];
   const owner = game.owners[index];
   const info: Partial<Record<Tile['kind'],string>> = {
@@ -37,8 +100,10 @@ export function TileDetails({catalog,game,index}: {catalog:Catalog; game:Game; i
     {['lot','station','utility'].includes(tile.kind) && <>
       <p>Цена {money(tile.price)} · {owner < 0 ? 'Свободно' : 'Владелец — '+game.players[owner].name}</p>
       {owner >= 0 && <strong>Рента {rentLabel(catalog,game,index)} {tile.kind==='lot' && '· '+levels[game.levels[index]]}</strong>}
+      {tile.mortgage>0 && <BankOptions {...props}/>}
     </>}
     {tile.kind==='lot' && <>
+      <Construction {...props}/>
       <dl>
         <dt>Полный район без домов</dt><dd>{money(tile.base*2)}</dd>
         {tile.rents.map((r,j)=><div key={j}><dt>{levels[j]}</dt><dd>{money(r)}</dd></div>)}
@@ -79,21 +144,24 @@ function Skyline() {
 
 const dots = [[],[5],[1,9],[1,5,9],[1,3,7,9],[1,3,5,7,9],[1,3,4,6,7,9]];
 export default function Board({catalog,game,onTile,children}: {catalog:Catalog; game:Game; onTile:(i:number)=>void; children:React.ReactNode}) {
+  const actor = game.players[game.view.actor];
+  const payment = game.events.find(e=>['buy','cash','build'].includes(e.kind));
   return <div className="board">
     {catalog.board.map((t,i)=>{
       const [row,column,side]=position(i);
       const owner=game.owners[i], level=game.levels[i];
       const name=t.short || t.name.replace(' улица','').replace('проспект','пр-т').replace('бульвар','б-р').replace('площадь','пл.');
-      const price=i===0?'+200 $':owner>=0 ? rentLabel(catalog,game,i) : t.price ? money(t.price) : '';
-      const description=t.name+(owner>=0?' · владелец '+game.players[owner].name+' · '+levels[level]+' · рента ':' ')+price;
+      const pledged=game.mortgaged[i];
+      const price=pledged?'В залоге':i===0?'+200 $':owner>=0 ? rentLabel(catalog,game,i) : t.price ? money(t.price) : '';
+      const description=t.name+(owner>=0?' · владелец '+game.players[owner].name+(pledged?' · ':' · '+levels[level]+' · рента '):' ')+price;
       return <button key={i} title={description} aria-label={description}
-        className={'tile '+side+(i%10===0?' corner':'')+(game.last_move?.to===i?' landed':'')}
+        className={'tile '+side+(i%10===0?' corner':'')+(game.phase!=='end' && actor.pos===i?' landed':'')}
         style={{gridArea:row+'/'+column,'--stripe':catalog.AREAS[t.group]?.[1]} as React.CSSProperties}
         onClick={()=>onTile(i)}>
         {t.kind==='lot' ? <span className="stripe"/> : <strong>{icons[t.kind] || (i===12?'⚡':'💧')}</strong>}
         <b>{name}</b>
         {level>0 && <span className={level===5?'hotel':'houses'}>{level===5?'Отель':'⌂ × '+level}</span>}
-        {price && <small>{price}</small>}
+        {price && <small className={pledged?'pledged':undefined}>{price}</small>}
         {owner>=0 && <i className={'owner tone-'+owner} title={game.players[owner].name}>{owner+1}</i>}
         <span className="pawns">{game.players.filter(p=>!p.out && p.pos===i).map(p=><Token id={p.id} key={p.id}/>)}</span>
       </button>;
@@ -101,8 +169,9 @@ export default function Board({catalog,game,onTile,children}: {catalog:Catalog; 
     <div className="center">
       <Skyline/>
       <div className="controls">
-        {game.phase==='roll' && <div className="dice" aria-label={game.dice?.join(' + ') || 'До первого броска'}>
-          {(game.dice || [3,4]).map((d,i)=><span key={i}>
+        {payment && <div className="payment" aria-live="polite">Последняя операция · {payment.text}</div>}
+        {game.dice && <div className="dice" role="img" aria-label={`На кубиках ${game.dice.join(' и ')}`}>
+          {game.dice.map((d,i)=><span key={i}>
             {dots[d].map(n=><i key={n} style={{gridArea:Math.ceil(n/3)+'/'+((n-1)%3+1)}}/>)}
           </span>)}
         </div>}

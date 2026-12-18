@@ -1,28 +1,13 @@
 import { useEffect, useRef } from 'react';
-import type { ReactNode } from 'react';
-import type { Tile } from './types';
 
 const formatter = new Intl.NumberFormat('ru-RU');
-export const money = (n: number) => formatter.format(n) + '\u00a0₽';
+export const money = (n: number) => formatter.format(n) + '\u00a0$';
 
-export function Token({ id }: { id: number }) {
+export function Token({ id }: {id:number}) {
   return <span className={'token tone-' + id} aria-hidden="true">{id + 1}</span>;
 }
 
-export function Landmark({ tile, index }: { tile: Tile; index: number }) {
-  const slot = 2 * tile.group + 0; //Number(index > tile.mate);
-  return (
-    <span
-      className="landmark"
-      aria-hidden="true"
-      style={{
-        backgroundPosition: `${((slot % 4) * 100) / 3}% ${(Math.floor(slot / 4) * 100) / 3}%`,
-      }}
-    />
-  );
-}
-
-export function Dialog({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+export function Dialog({ onClose, children }: {onClose:()=>void; children:React.ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = ref.current;
@@ -53,25 +38,25 @@ export function Dialog({ onClose, children }: { onClose: () => void; children: R
   );
 }
 
-export function Rules() {
+export function Rules({cap}: {cap:number}) {
   return (
     <>
       <h2>Правила «Монополии»</h2>
-      <p>Каждый начинает с 650 ₽. Бросайте два кубика. За проход старта вы получаете 90 ₽.</p>
+      <p>Каждый начинает с 1 500 $. Бросайте два кубика. За проход старта вы получаете 200 $.</p>
       <ol>
-        <li>Свободный участок можно купить или выставить на аукцион. Минимальный шаг — 10 ₽.</li>
+        <li>Свободную улицу, вокзал или коммунальную службу можно купить или выставить на аукцион.</li>
         <li>
-          Два участка одного района удваивают аренду. За ход можно построить один дом. На каждом
-          участке допускается до двух домов, район застраивается равномерно.
+          Соберите все улицы одного цвета, чтобы получать двойную ренту без домов. Стройте до четырёх
+          домов на каждой улице равномерно по району. Отель возвращает четыре дома банку. В банке 32 дома и 12 отелей.
         </li>
-        <li>
-          Перед броском можно предложить деньги за незастроенный участок. Продавец принимает
-          предложение, отказывается или называет одну встречную цену.
-        </li>
-        <li>Если денег на обязательный платёж не хватает, участки возвращаются городу.</li>
+        <li>На аукционе любая целая ставка выше текущей допустима в пределах баланса. Пас выводит из торгов.</li>
+        <li>До броска можно предложить одну сделку за ход. Участки застроенного района не продаются.</li>
+        <li>Дубль даёт ещё один бросок. Три подряд отправляют в тюрьму. Выйдите за 50 $, бесплатно по карточке или дублем за три попытки. После третьей неудачи заплатите 50 $ и двигайтесь по броску.</li>
+        <li>На клетках «Шанс» и «Общественная казна» игрок получает случайную карту.</li>
+        <li>Если денег на обязательный платёж не хватает, игрок банкротится.</li>
       </ol>
       <p>
-        Побеждает последний оставшийся игрок или обладатель наибольшего капитала после 32 раундов.
+        Побеждает последний оставшийся игрок или обладатель наибольшего капитала после {cap} раундов.
       </p>
     </>
   );

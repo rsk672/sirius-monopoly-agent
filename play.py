@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from bots import BOTS, bot_step, make_bot
-from engine import BOARD, ROUND_LIMIT, START_CASH, Game, BOARD_SIZE
+from engine import AREAS, BOARD, BOARD_SIZE, CHANCE_CARDS, CHEST_CARDS, ROUND_LIMIT, START_CASH, Game
 
 ROOT = Path(__file__).parent.resolve()
 WEB = ROOT / "web"
@@ -22,6 +22,7 @@ FILES = {
     "/arena.css": (WEB / "arena.css", "text/css"),
     "/theme.css": (PUBLIC / "theme.css", "text/css"),
     "/town.svg": (PUBLIC / "town.svg", "image/svg+xml"),
+    "/moscow-day.svg": (PUBLIC / "moscow-day.svg", "image/svg+xml"),
     "/landmarks.webp": (PUBLIC / "landmarks.webp", "image/webp"),
 }
 
@@ -30,8 +31,9 @@ def catalog():
     """В браузер отправляем имена ботов. Сами функции работают в Python."""
     return {
         "board": [asdict(tile) for tile in BOARD],
-        "board_size": BOARD_SIZE, "cap": ROUND_LIMIT, "initial": START_CASH,
+        "AREAS": AREAS, "board_size": BOARD_SIZE, "cap": ROUND_LIMIT, "initial": START_CASH,
         "bots": {code: bot["name"] for code, bot in BOTS.items()},
+        "cards": {"chance": CHANCE_CARDS, "chest": CHEST_CARDS},
     }
 
 
@@ -40,7 +42,8 @@ def table(game):
     state = vars(game).copy()
     state["players"] = [asdict(p) for p in game.players]
     state["view"] = {
-        "actor": game.actor.id, "actions": game.actions(),
+        "stock": game.stock(), "actor": game.actor.id, "actions": game.actions(),
+        "sell": game.own_sale_lots(game.actor),
         "build": game.developable(game.actor), "sale": game.sale_lots(game.actor),
         "rent": [game.rent(i) for i in range(len(BOARD))],
         "worth": [game.worth(p) for p in game.players],
@@ -53,8 +56,8 @@ def restore(state):
     players = [{k: v for k, v in p.items() if k != "id"} for p in state["players"]]
     game = Game(players, state["seed"])
     for key in ("rng", "owners", "levels", "active", "round", "phase", "built",
-                "traded", "dice", "last_move", "auction", "trade", "events",
-                "winner_ids", "end_type"):
+                "traded", "doubles", "dice", "last_move", "auction", "trade", "events",
+                "last_card", "winner_ids", "end_type"):
         setattr(game, key, state[key])
     return game
 
@@ -64,11 +67,13 @@ def handle_api(path, body):
         code = body["bot"]
         if code not in BOTS:
             raise ValueError("Выберите бота из списка.")
-        roster = [
-            {"name": "Вы", "kind": "human"},
-            {"name": BOTS[code]["name"], "kind": "bot", "style": code,
-             "bot_params": body.get("bot_params", {})},
-        ]
+        count = body.get("opponents", 1)
+        if type(count) is not int or not 1 <= count <= 3:
+            raise ValueError("Выберите от одного до трёх соперников.")
+        roster = [{"name": "Вы", "kind": "human"}]
+        for name in ("Лев", "София", "Марк")[:count]:
+            roster.append({"name": name if count > 1 else BOTS[code]["name"],
+                           "kind": "bot", "style": code, "bot_params": body.get("bot_params", {})})
         game = Game(roster, body["seed"])
         make_bot(game.players[1])  # Проверяем настройки до первого хода.
         return table(game)

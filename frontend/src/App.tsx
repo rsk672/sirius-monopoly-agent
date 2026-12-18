@@ -1,35 +1,73 @@
+import type { Action, Catalog, Game, Modal, Requests } from './types';
 import { useEffect, useState } from 'react';
-import { api } from './api';
+import { api } from './api.js';
 import Setup from './Setup';
-import Table from './Table';
+import Table, { Assets } from './Table';
 import { TradeForm } from './TurnPanel';
 import { TileDetails } from './Board';
 import { Dialog, Rules } from './ui';
-import type { Action, Catalog, Game, Modal, Requests } from './types';
 
-export default function App({ catalog }: { catalog: Catalog }) {
-  const [game, setGame] = useState<Game | null>(null);
-  const [modal, setModal] = useState<Modal | null>(null);
+const speeds: [number,string][] = [
+  [850, 'Обычная · 850 мс'],
+  [250, 'Быстрая · 250 мс'],
+  [80, 'Очень быстрая · 80 мс'],
+  [0, 'Без задержки'],
+];
+const speedKey = 'monopoly.botDelay';
+
+function savedDelay() {
+  try {
+    const saved = localStorage.getItem(speedKey);
+    return speeds.find(([ms]) => String(ms) === saved)?.[0] ?? 250;
+  } catch {
+    return 250;
+  }
+}
+
+export default function App({ catalog }: {catalog:Catalog}) {
+  const [game, setGame] = useState<Game|null>(null);
+  const [modal, setModal] = useState<Modal|null>(null);
   const [busy, setBusy] = useState(false);
-  const [paused, setPaused] = useState(false);
 
-  async function request<P extends keyof Requests>(path: P, body: Requests[P]) {
+  const [delay, setDelay] = useState(savedDelay);
+
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'dark');
+
+  function changeTheme(value:string) {
+    setTheme(value);
+    document.documentElement.dataset.theme = value;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', value === 'light' ? '#f5f6fb' : '#101322');
+    try {
+      localStorage.setItem('monopoly.theme', value);
+    } catch {
+      // Без доступа к хранилищу тема действует до обновления страницы.
+    }
+  }
+
+  function changeSpeed(event:React.ChangeEvent<HTMLSelectElement>) {
+    setDelay(Number(event.target.value));
+    try {
+      localStorage.setItem(speedKey, event.target.value);
+    } catch {
+      // При отключённом хранилище настройка действует до обновления страницы.
+    }
+  }
+
+  async function request<P extends keyof Requests>(path:P, body:Requests[P]) {
     if (busy) return;
     setBusy(true);
     setModal(null);
     try {
       const next = await api(path, body);
       setGame(next);
-      if (path === 'new') setPaused(false);
     } catch (error) {
-      setPaused(true);
       setModal({ kind: 'error', text: error instanceof Error ? error.message : String(error) });
     } finally {
       setBusy(false);
     }
   }
 
-  function sendAction(action: Action) {
+  function sendAction(action:Action) {
     if (!game) return;
     return request('action', { state: game, action });
   }
@@ -41,11 +79,11 @@ export default function App({ catalog }: { catalog: Catalog }) {
 
   // Как только ход переходит боту, просим Python сделать одно действие.
   useEffect(() => {
-    if (!game || busy || paused || modal || game.phase === 'end') return;
+    if (!game || busy || modal || game.phase === 'end') return;
     if (game.players[game.view.actor].kind === 'human') return;
-    const timer = setTimeout(step, 850);
+    const timer = setTimeout(step, delay);
     return () => clearTimeout(timer);
-  }, [game, busy, paused, modal]);
+  }, [game, busy, modal, delay]);
 
   return (
     <>
@@ -55,15 +93,16 @@ export default function App({ catalog }: { catalog: Catalog }) {
             <span className="mark" aria-hidden="true"><i /><i /><i /><i /></span>
             Монополия
           </div>
-          <button className="rules" onClick={() => setModal({ kind: 'rules' })}>Правила ↗</button>
-          {game && <button className="light" disabled={busy} onClick={() => setGame(null)}>Новая игра</button>}
-          <button className="light" onClick={() => document.body.classList.toggle("dark")}>Тема</button>
+          <button className="rules" onClick={() => setModal({ kind: 'rules' })}>Правила</button>
+          <button className="light settings" aria-label="Настройки" onClick={() => setModal({ kind: 'settings' })}>
+            <span aria-hidden="true">⚙</span><span> Настройки</span>
+          </button>
+          {game && <button className="light" disabled={busy} onClick={() => setGame(null)}>+ Новая игра</button>}
         </div>
       </header>
       <main className="shell">
         {game ? (
-          <Table catalog={catalog} game={game} busy={busy} paused={paused}
-            onPause={() => setPaused(!paused)} onStep={step}
+          <Table catalog={catalog} game={game} busy={busy}
             onAction={sendAction} onModal={setModal} />
         ) : (
           <Setup catalog={catalog} busy={busy} onStart={options => request('new', options)} />
@@ -71,11 +110,26 @@ export default function App({ catalog }: { catalog: Catalog }) {
       </main>
       {modal && (
         <Dialog onClose={() => setModal(null)}>
-          {modal.kind === 'rules' && <Rules />}
+          {modal.kind === 'settings' && <>
+            <h2>Настройки</h2>
+            <fieldset className="theme-choice">
+              <legend>Тема</legend>
+              <button className="light" aria-pressed={theme === 'light'} onClick={() => changeTheme('light')}>☀ Белая</button>
+              <button className="light" aria-pressed={theme === 'dark'} onClick={() => changeTheme('dark')}>☾ Чёрная</button>
+            </fieldset>
+            <label>Скорость ходов ботов
+              <select value={delay} onChange={changeSpeed}>
+                {speeds.map(([ms, name]) => <option key={ms} value={ms}>{name}</option>)}
+              </select>
+            </label>
+            <p>Задержка перед каждым действием бота. Изменение действует и в текущей партии.</p>
+          </>}
+          {modal.kind === 'rules' && <Rules cap={catalog.cap} />}
           {modal.kind === 'error' && <p role="alert">{modal.text}</p>}
+          {game && modal.kind === "assets" && <Assets owner={modal.owner} catalog={catalog} game={game} onModal={setModal} />}
           {game && modal.kind === 'tile' && <TileDetails catalog={catalog} game={game} index={modal.index} />}
           {game && modal.kind === 'trade' && (
-            <TradeForm catalog={catalog} game={game} action={modal.action} onSubmit={sendAction} />
+            <TradeForm initialLot={modal.lot} catalog={catalog} game={game} action={modal.action} onSubmit={sendAction} />
           )}
         </Dialog>
       )}

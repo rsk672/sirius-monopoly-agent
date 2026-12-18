@@ -8,7 +8,7 @@ def register_bot(code, name, bot_class):
     BOTS[code] = {"name": name, "bot_class": bot_class}
 
 
-register_bot("simple", "Простой бот", SimpleBot)
+register_bot("simple", "Стратегический ИИ", SimpleBot)
 
 
 def make_bot(player):

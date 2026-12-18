@@ -1,50 +1,63 @@
 """Правила учебной арены. Один вызов game.apply(action) — одно решение игрока."""
 from dataclasses import dataclass, field
+import tomllib
 
-AREAS = [
-    ("Печатный", "#b17e55", "Типография", "Архив"),
-    ("Портовый", "#4896b3", "Причал", "Верфь"),
-    ("Торговый", "#dc8f45", "Пассаж", "Рынок"),
-    ("Театральный", "#a186bd", "Сцена", "Театр"),
-    ("Зелёный", "#68a77e", "Оранжерея", "Ботсад"),
-    ("Деловой", "#647ac1", "Офисы", "Биржа"),
-    ("Музейный", "#da7978", "Галерея", "Музей"),
-    ("Набережная", "#409d99", "Марина", "Маяк"),
-]
-START_CASH = 650
-ROUND_LIMIT = 32
-RENT_MULTIPLIERS = (2, 4, 7)  # Полный район, на этом участке 0, 1 или 2 дома.
+with open("config.toml", 'rb') as file:
+    conf = tomllib.load(file)
+
+def merge_dictionaries (source: dict[str, any], target: dict[str, any]):
+    for key, value in source.items():
+        if type(value) == "dict" and key in target and type(target[key]) == "dict":
+            merge_dictionaries(value, target[key])
+        else:
+            target[key] = value
+
+
+for entry in conf["imports"]:
+    try:
+        with open(conf["imports"][entry], 'rb') as file:
+            extras = tomllib.load(file)
+            merge_dictionaries(extras, conf)
+    except FileNotFoundError:
+        print("Отсутствует импортированный файл:", conf["imports"][entry])
+
+MAP_NAME = conf["config"]["map"]
+MAP = conf["maps"][MAP_NAME]
+
+START_CASH = conf["config"]["start_cash"]
+ROUND_LIMIT = conf["config"]["round_limit"]
 UINT32 = 0xFFFFFFFF
-
 
 @dataclass(frozen=True)
 class Tile:
     name: str
     kind: str
     group: int = -1
-    mate: int = -1
     price: int = 0
     base: int = 0
     build: int = 0
+    neighborhood: str | None = None
+    color: str | None = None
+    house_modifiers: tuple[int] = ()
 
+BOARD_SIZE = MAP["size"]
 
 def make_board():
-    corners = [("Старт", "start"), ("Событие", "chance"), ("Сквер", "park"),
-               ("Налог", "tax"), ("Вокзал", "station"), ("Событие", "chance"),
-               ("Фестиваль", "fest"), ("Налог", "tax")]
-    board = []
-    for group, area in enumerate(AREAS):
-        board.append(Tile(*corners[group]))
-        for side in range(2):
-            board.append(Tile(area[2 + side], "lot", group, 3 * group + 2 - side,
-                              80 + 20 * group + 10 * side, 12 + 3 * group + 2 * side,
-                              50 + 10 * group))
-    return tuple(board)
+    board: list[Tile] = []
+    groups: dict[str, list[int]] = dict()
+    for tile in MAP["tiles"]:
+        grp = tile.get("group", -1)
+        if grp not in groups:
+            groups[grp] = []
+        groups[grp].append(len(board))
+        board.append(Tile(tile["name"], tile["type"], grp,
+                     tile.get("deed_cost", 0), tile.get("rent", 0),
+                     tile.get("house_cost", 0), tile.get("neighborhood", None),
+                     tile.get("color", None),
+                     (0, tile.get("house_1", 1), tile.get("house_2", 1), tile.get("house_3", 1), tile.get("house_4", 1))))
+    return tuple(board), groups
 
-
-BOARD = make_board()
-
-
+BOARD, BOARD_GROUPS = make_board()
 @dataclass
 class Player:
     id: int
@@ -109,9 +122,9 @@ class Game:
         owner = self.owners[i]
         if owner < 0:
             return 0
-        if self.owners[tile.mate] == owner:
+        if all(self.owners[j] == owner for j in BOARD_GROUPS[tile.group]):
             houses = self.levels[i]
-            return tile.base * RENT_MULTIPLIERS[houses]
+            return tile.base * tile.house_modifiers[houses]
         return tile.base
 
     def worth(self, player):
@@ -121,16 +134,16 @@ class Game:
                 capital += tile.price + self.levels[index] * tile.build
         return capital
 
-    def developable(self, player):
+    def developable(self, player: Player):
         return [i for i, tile in enumerate(BOARD)
-                if self.owners[i] == player.id == self.owners[tile.mate]
-                and self.levels[i] < 2 and self.levels[i] <= self.levels[tile.mate]
+                if all(self.owners[j] == player.id for j in BOARD_GROUPS[tile.group])
+                and self.levels[i] < 2 and self.levels[i] == min(self.levels[j] for j in BOARD_GROUPS[tile.group])
                 and player.cash >= tile.build]
 
     def sale_lots(self, player):
         return [i for i, owner in enumerate(self.owners)
                 if owner >= 0 and owner != player.id
-                and self.levels[i] == self.levels[BOARD[i].mate] == 0]
+                and max(self.levels[j] for j in BOARD_GROUPS[BOARD[i].group]) == 0]
 
     def actions(self):
         """Доступные типы действий. Цену и конкретный участок проверяет apply."""
@@ -215,7 +228,7 @@ class Game:
                 cost = self.rent(player.pos)
                 self.log(f"{player.name} платит аренду {cost} игроку «{self.players[owner].name}».", "cash")
                 self._pay(player, cost, self.players[owner])
-        elif tile.kind == "tax":
+        elif tile.kind == "income_tax":
             self.log(f"{player.name} платит налог 65.", "cash")
             self._pay(player, 65)
         elif tile.kind == "chance":
@@ -226,7 +239,7 @@ class Game:
                 player.cash += gain
             else:
                 self._pay(player, -gain)
-        elif tile.kind in ("fest", "station"):
+        elif tile.kind in ("fest", "station", "community_chest"):
             gain = 35 if tile.kind == "fest" else 25
             player.cash += gain
             self.log(f"{player.name} получает {gain}.", "cash")

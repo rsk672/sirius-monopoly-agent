@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from bots import BOTS, bot_step, make_bot
-from engine import AREAS, BOARD, ROUND_LIMIT, START_CASH, Game
+from engine import BOARD, ROUND_LIMIT, START_CASH, Game, BOARD_SIZE
 
 ROOT = Path(__file__).parent.resolve()
 WEB = ROOT / "web"
@@ -30,7 +30,7 @@ def catalog():
     """В браузер отправляем имена ботов. Сами функции работают в Python."""
     return {
         "board": [asdict(tile) for tile in BOARD],
-        "AREAS": AREAS, "cap": ROUND_LIMIT, "initial": START_CASH,
+        "board_size": BOARD_SIZE, "cap": ROUND_LIMIT, "initial": START_CASH,
         "bots": {code: bot["name"] for code, bot in BOTS.items()},
     }
 

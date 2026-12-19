@@ -30,7 +30,7 @@ FILES = {
 def catalog():
     """В браузер отправляем имена ботов. Сами функции работают в Python."""
     return {
-        "board": [asdict(tile) for tile in BOARD],
+        "board": [dict(asdict(tile), interest=tile.interest) for tile in BOARD],
         "AREAS": AREAS, "board_size": BOARD_SIZE, "cap": ROUND_LIMIT, "initial": START_CASH,
         "bots": {code: bot["name"] for code, bot in BOTS.items()},
         "cards": {"chance": CHANCE_CARDS, "chest": CHEST_CARDS},
@@ -43,6 +43,7 @@ def table(game):
     state["players"] = [asdict(p) for p in game.players]
     state["view"] = {
         "stock": game.stock(), "actor": game.actor.id, "actions": game.actions(),
+        "bank": game.bank_options(),
         "sell": game.own_sale_lots(game.actor),
         "build": game.developable(game.actor), "sale": game.sale_lots(game.actor),
         "rent": [game.rent(i) for i in range(len(BOARD))],
@@ -55,6 +56,8 @@ def restore(state):
     """Перед каждым действием собираем объект Game из снимка браузера."""
     players = [{k: v for k, v in p.items() if k != "id"} for p in state["players"]]
     game = Game(players, state["seed"])
+    game.mortgaged = state.get("mortgaged", game.mortgaged)
+    game.debts = state.get("debts", [])
     for key in ("rng", "owners", "levels", "active", "round", "phase", "built",
                 "traded", "doubles", "dice", "last_move", "auction", "trade", "events",
                 "last_card", "winner_ids", "end_type"):

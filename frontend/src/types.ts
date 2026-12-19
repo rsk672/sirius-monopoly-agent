@@ -5,6 +5,8 @@ export type Tile = {
   short: string | null;
   group: number;
   price: number;
+  mortgage: number;
+  interest: number;
   base: number;
   build: number;
   rents: number[];
@@ -29,14 +31,16 @@ export type Player = {
   pos: number;
   jail: number;
   tokens: string[];
+  last_roll?: number[];
   out: boolean;
 };
 
 // Команды, которые принимает Game.apply() в engine.py.
+export type BankAction = 'mortgage' | 'redeem' | 'sell_building' | 'sell_group';
 export type Action =
-  | { type: 'bail' | 'release' | 'roll' | 'buy' | 'auction' | 'pass' | 'accept' | 'reject' }
+  | { type: 'bail' | 'release' | 'roll' | 'buy' | 'auction' | 'pass' | 'accept' | 'reject' | 'keep_mortgage' }
   | { type: 'bid'; amount?: number }
-  | { type: 'build'; lot: number }
+  | { type: 'build' | BankAction; lot: number }
   | { type: 'sell'; lot: number; buyer: number; price: number }
   | { type: 'offer'; lot: number; price: number }
   | { type: 'counter'; price: number };
@@ -47,10 +51,12 @@ export type Game = {
   seed: number;
   rng: { dice: number; event: number; bot: number };
   owners: number[];
+  mortgaged: boolean[];
+  debts: {payer:number; recipient:number|null; amount:number; reason:string; move_after:boolean}[];
   levels: number[];
   active: number;
   round: number;
-  phase: 'roll' | 'buy' | 'auction' | 'reply' | 'end';
+  phase: 'roll' | 'buy' | 'auction' | 'reply' | 'end' | 'transfer' | 'debt';
   built: boolean;
   traded: boolean;
   doubles: number;
@@ -66,6 +72,7 @@ export type Game = {
   view: {
     actor: number;
     actions: Action['type'][];
+    bank: Record<BankAction,Record<number,number>>;
     build: number[];
     sell: number[];
     stock: { houses: number; hotels: number };

@@ -1,0 +1,12 @@
+[config]
+round_count = 500
+log_round_events = false
+verbose_log = false
+# unused
+save_round_events = false
+bots = [
+    { class = "simple", config = { reserve = 50 } },
+    { class = "simple", config = { reserve = 50 } },
+    { class = "simple", config = { reserve = 50 } },
+    { class = "simple", config = { reserve = 50 } },
+]

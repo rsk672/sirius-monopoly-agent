@@ -1,0 +1,16 @@
+.tournament { max-width: 1050px; margin: auto; }
+.tournament p { margin: 12px 0 20px; }
+.tournament fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
+.tournament-seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 410px), 1fr)); gap: 16px; margin: 16px 0; }
+.tournament-options { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; }
+.tournament .config { margin-top: 16px; grid-template-columns: minmax(0,2fr) minmax(95px,1fr); }
+.tournament .config label { min-width: 0; }
+.tournament .results { margin-top: 16px; overflow-x: auto; }
+.tournament table { width: 100%; margin-top: 12px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.tournament :is(th,td) { text-align: right; padding: 10px 6px; white-space: nowrap; }
+.tournament th:first-child { text-align: left; }
+.tournament tbody tr { border-top: 1px solid var(--line); }
+@media (max-width: 600px) {
+  .tournament-options { grid-template-columns: 1fr; }
+  .tournament .config { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,149 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from bots.bots import BotConfig, bot_step
+from bots.simple_bot import SimpleBot
+from engine import Game, Player
+from play import handle_api, sessions
+from tournament import play_game, results, run_tournament, standings
+
+
+class TournamentTests(unittest.TestCase):
+    def test_bad_action_is_an_error(self):
+        bot = BotConfig("A", "simple", {}).create(0, 42)
+        game = Game([bot, Player(1, "B")])
+        with patch.object(bot, "choose_action", return_value={"type": "pass"}):
+            with self.assertRaisesRegex(ValueError, "недопустимое"):
+                bot_step(game)
+        self.assertEqual(game.phase, "roll")
+
+    def test_capital_and_tied_places(self):
+        players = [Player(0, "A", cash=100), Player(1, "B", cash=40), Player(2, "C", cash=100)]
+        game = Game(players)
+        game.owners[1] = 1  # участок за 60
+        game._finish("capital")
+        stats = results(game, 0, [0, 0, 0])
+        self.assertEqual([p.outcome for p in stats.bots], ["draw"] * 3)
+        players[1].cash = 50
+        game._finish("capital")
+        stats = results(game, 0, [2, 4, 1])
+        self.assertEqual([p.place for p in stats.bots], [2, 1, 2])
+        self.assertEqual(stats.bots[1].outcome, "winner")
+        self.assertEqual(stats.bots[1].action_count, 4)
+
+    def test_elimination_order_and_zero_cash(self):
+        game = Game([Player(i, str(i), cash=0) for i in range(3)])
+        for seat in (2, 0):
+            game._transfer(game.players[seat], 1, None, "налог")
+        game._advance()
+        stats = results(game, 0, [0, 0, 0])
+        self.assertEqual(stats.end_type, "survival")
+        self.assertEqual([p.place for p in stats.bots], [2, 1, 3])
+        self.assertEqual(stats.bots[1].outcome, "winner")
+        self.assertEqual(stats.bots[2].bankruptcy_reason, "налог")
+
+    def test_auction_decisions_belong_to_bidder(self):
+        decisions = [0, 0]
+        bidders = []
+        choose = SimpleBot.choose_action
+
+        def count(bot, game):
+            seat = game.actor.id
+            decisions[seat] += 1
+            if game.phase == "auction" and seat != game.active:
+                bidders.append(seat)
+            return choose(bot, game)
+
+        configs = [BotConfig("A", "simple", {"reserve": 2000}), BotConfig("B", "simple", {})]
+        with patch.object(SimpleBot, "choose_action", count):
+            stats = play_game(configs, 42)
+        self.assertTrue(bidders)
+        self.assertEqual([b.action_count for b in stats.bots], decisions)
+
+    @patch("engine.TRADE_LIMIT", 3)
+    def test_trade_limit_counts_proposals_until_next_player(self):
+        game = Game([Player(0, "A"), Player(1, "B")])
+        game.owners[1] = 1
+        game.owners[3] = 0
+        offer = {"type": "offer", "lot": 1, "price": 50}
+        for _ in range(3):
+            self.assertTrue(game.apply(offer))
+            self.assertTrue(game.apply({"type": "counter", "price": 60}))
+            self.assertTrue(game.apply({"type": "reject"}))
+        self.assertEqual(game.trade_count, 3)
+        self.assertFalse(game.apply(offer))
+        self.assertNotIn("sell", game.actions())
+        game.doubles = 1
+        game._advance()
+        self.assertEqual(game.trade_count, 3)
+        game.doubles = 0
+        game._advance()
+        self.assertEqual(game.trade_count, 0)
+        self.assertIn("sell", game.actions())
+
+    def test_reproducible_tournament(self):
+        config = {"round_count": 4, "seed_start": 42, "bots": [
+            {"class": "simple", "name": "A"},
+            {"class": "simple", "name": "B", "config": {"reserve": 200}},
+        ]}
+        games = list(run_tournament(config))
+        self.assertEqual(games, list(run_tournament(config)))
+        self.assertEqual([g.seed for g in games], [42, 42, 43, 43])
+        self.assertEqual([g.bots[0].name for g in games], ["A", "B", "A", "B"])
+        self.assertEqual(standings(games), handle_api("/api/tournament", config))
+
+
+class WebTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(sessions.clear)
+        self.initial = handle_api("/api/new", {"bot": "simple", "seed": 42})
+        self.game_id = self.initial["game_id"]
+
+    def test_web_game_keeps_bot_and_ignores_duplicate_action(self):
+        bot = sessions[self.game_id].game.players[1]
+        strategy = bot.strategy
+        request = {"game_id": self.game_id, "version": 0, "action": {"type": "roll"}}
+        after = handle_api("/api/action", request)
+        self.assertEqual(after, handle_api("/api/action", request))
+        self.assertEqual(after["version"], 1)
+        self.assertEqual(after["players"][0]["cash"], 1300)
+        self.assertEqual(self.initial["events"], [])
+        for v in (1, 2):
+            after = handle_api("/api/advance", {"game_id": self.game_id, "version": v})
+        self.assertIs(bot, sessions[self.game_id].game.players[1])
+        self.assertIs(bot.strategy, strategy)
+        self.assertEqual(after["owners"][11], 1)
+        self.assertEqual(after["events"][0]["kind"], "buy")
+        self.assertNotIn("rng", json.dumps(after))
+
+    def test_strategy_per_seat_and_private_memory(self):
+        class CountingStrategy:
+            def __init__(self, reserve):
+                self.calls = 0
+
+            def choose_action(self, game):
+                self.calls += 1
+                return {"type": "roll"}
+
+        from bots.bots import BOTS
+        entry = {"name": "Счётчик", "bot_class": CountingStrategy}
+        with patch.dict(BOTS, {"count": entry}):
+            state = handle_api("/api/new", {"bots": ["count", "simple", "count"],
+                               "seed": 42, "bot_params": {"reserve": 100}})
+        game = sessions[state["game_id"]].game
+        a, b, c = game.players[1:]
+        self.assertEqual(b.strategy.reserve, 100)
+        self.assertNotEqual(a.name, c.name)
+        game.active = a.id
+        a.choose_action(game)
+        self.assertEqual((a.strategy.calls, c.strategy.calls), (1, 0))
+        dice = game.rng.copy()
+        self.assertEqual(game.random("bot"), BotConfig(a.name, "simple", {}).create(3, 42).rng.random())
+        self.assertEqual(game.rng, dice)
+
+    def test_wrong_actor_and_unknown_session(self):
+        with self.assertRaises(ValueError):
+            handle_api("/api/advance", {"game_id": self.game_id, "version": 0})
+        with self.assertRaises(ValueError):
+            handle_api("/api/action", {"game_id": "missing", "version": 0})

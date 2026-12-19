@@ -1,18 +1,18 @@
 """Локальный сервер игры. Первый запуск и сборка интерфейса описаны в README.md."""
 import argparse
 import json
-from dataclasses import asdict
+from collections import OrderedDict
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field, fields
+from threading import Lock
+from uuid import uuid4
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from bots import BOTS, bot_step, make_bot
-from engine import AREAS, BOARD, BOARD_SIZE, CHANCE_CARDS, CHEST_CARDS, ROUND_LIMIT, START_CASH, TRADE_LIMIT, Game
-
-BOT_SHORT_NAMES = {
-    "simple": "Простой", "trading": "Торговец", "build": "Строитель",
-    "smart": "Умный", "random": "Рандом",
-}
+from bots.bots import BOTS, BotConfig, bot_step
+from tournament import run_tournament, standings
+from engine import AREAS, BOARD, BOARD_SIZE, CHANCE_CARDS, CHEST_CARDS, ROUND_LIMIT, START_CASH, TRADE_LIMIT, Game, Player
 
 ROOT = Path(__file__).parent.resolve()
 WEB = ROOT / "web"
@@ -43,10 +43,34 @@ def catalog():
     }
 
 
-def table(game):
-    """Снимок игры и данные для отрисовки кнопок, цен и балансов."""
-    state = vars(game).copy()
-    state["players"] = [asdict(p) for p in game.players]
+@dataclass
+class GameSession:
+    game: Game
+    id: str = field(default_factory=lambda: uuid4().hex)
+    version: int = 0
+
+
+# Локальный сервер хранит последние 100 партий. Турниры в этот список не попадают.
+sessions = OrderedDict()
+sessions_lock = Lock()
+MAX_SESSIONS = 100
+
+
+def table(session):
+    """Только публичные данные. Состояние генераторов и память ботов остаются здесь."""
+    game = session.game
+    public_fields = (
+        "seed", "owners", "mortgaged", "debts", "levels", "active", "round",
+        "phase", "built", "trade_count", "doubles", "dice", "last_move", "auction",
+        "trade", "events", "last_card", "winner_ids", "end_type",
+    )
+    state = {key: deepcopy(getattr(game, key)) for key in public_fields}
+    state["game_id"] = session.id
+    state["version"] = session.version
+    state["players"] = [
+        {key.name: deepcopy(getattr(player, key.name)) for key in fields(Player)}
+        for player in game.players
+    ]
     state["view"] = {
         "stock": game.stock(), "actor": game.actor.id, "actions": game.actions(),
         "bank": game.bank_options(),
@@ -58,57 +82,64 @@ def table(game):
     return state
 
 
-def restore(state):
-    """Перед каждым действием собираем объект Game из снимка браузера."""
-    players = [{k: v for k, v in p.items() if k != "id"} for p in state["players"]]
-    game = Game(players, state["seed"])
-    game.mortgaged = state.get("mortgaged", game.mortgaged)
-    game.debts = state.get("debts", [])
-    game.trade_count = state.get("trade_count", int(state.get("traded", False)))
-    for key in ("rng", "owners", "levels", "active", "round", "phase", "built",
-                "doubles", "dice", "last_move", "auction", "trade", "events",
-                "last_card", "winner_ids", "end_type"):
-        setattr(game, key, state[key])
-    return game
+def new_session(body):
+    # Форма может выбрать стратегию для каждого места или одну сразу для всех.
+    if "bots" in body:
+        codes = body["bots"]
+    else:
+        count = body.get("opponents", 1)
+        if type(count) is not int or not 1 <= count <= 3:
+            raise ValueError("Выберите от одного до трёх соперников.")
+        codes = [body.get("bot")] * count
+    if not isinstance(codes, list) or not 1 <= len(codes) <= 3:
+        raise ValueError("Выберите от одного до трёх соперников.")
+
+    players = [Player(id=0, name="Вы")]
+    for seat, code in enumerate(codes, start=1):
+        if not isinstance(code, str) or code not in BOTS:
+            raise ValueError("Выберите бота из списка.")
+        name = BOTS[code]["name"]
+        if codes.count(code) > 1:
+            name += f" {codes[:seat].count(code)}"
+        bot = BotConfig(name, code, body.get("bot_params", {}))
+        players.append(bot.create(seat, body["seed"]))
+    return GameSession(Game(players, seed=body["seed"]))
 
 
 def handle_api(path, body):
-    if path == "/api/new":
-        # Старые клиенты передают один тип бота для всех мест.
-        codes = body.get("bots")
-        if codes is None:
-            count = body.get("opponents", 1)
-            if type(count) is not int or not 1 <= count <= 3:
-                raise ValueError("Выберите от одного до трёх соперников.")
-            codes = [body.get("bot")] * count
-        if not isinstance(codes, list) or not 1 <= len(codes) <= 3:
-            raise ValueError("Выберите от одного до трёх соперников.")
-        params = body.get("bot_params", {})
-        if not isinstance(params, dict):
-            raise ValueError("Проверьте параметры ботов.")
-        roster = [{"name": "Вы", "kind": "human"}]
-        counts = {}
-        for code in codes:
-            if not isinstance(code, str) or code not in BOTS:
-                raise ValueError("Выберите бота из списка.")
-            counts[code] = counts.get(code, 0) + 1
-            name = BOT_SHORT_NAMES.get(code, BOTS[code]["name"])
-            roster.append({"name": f"{name} {counts[code]}",
-                           "kind": "bot", "style": code, "bot_params": params.copy()})
-        game = Game(roster, body["seed"])
-        for player in game.players[1:]:
-            make_bot(player)
-        return table(game)
+    if path == "/api/tournament":
+        count = body["round_count"]
+        if type(count) is not int or not 1 <= count <= 100:
+            raise ValueError("В браузере можно запустить от 1 до 100 партий.")
+        config = {"round_count": count, "seed_start": body["seed_start"], "bots": body["bots"]}
+        return standings(run_tournament(config))
 
-    if path not in ("/api/action", "/api/advance"):
-        raise ValueError("Неизвестный запрос.")
+    # Параллельные запросы не должны применять два хода к одной версии партии.
+    with sessions_lock:
+        if path == "/api/new":
+            session = new_session(body)
+            sessions[session.id] = session
+            if len(sessions) > MAX_SESSIONS:
+                sessions.popitem(last=False)
+            return table(session)
+        if path not in ("/api/action", "/api/advance"):
+            raise ValueError("Неизвестный запрос.")
 
-    game = restore(body["state"])
-    if path == "/api/advance":
-        bot_step(game)
-    elif game.actor.kind != "human" or not game.apply(body["action"]):
-        raise ValueError("Недопустимый ход.")
-    return table(game)
+        session = sessions.get(body["game_id"])
+        if session is None:
+            raise ValueError("Партия больше не хранится на сервере. Начните новую игру.")
+        sessions.move_to_end(session.id)
+        if body["version"] != session.version:
+            # При повторе запроса вернём актуальный снимок без второго действия.
+            return table(session)
+
+        game = session.game
+        if path == "/api/advance":
+            bot_step(game)
+        elif game.actor.kind != "human" or not game.apply(body["action"]):
+            raise ValueError("Недопустимый ход.")
+        session.version += 1
+        return table(session)
 
 
 class Handler(BaseHTTPRequestHandler):

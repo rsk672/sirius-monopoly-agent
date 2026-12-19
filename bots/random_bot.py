@@ -1,5 +1,4 @@
 """Случайный бот: выбирает случайное допустимое действие."""
-from engine import BOARD
 
 
 class RandomBot:
@@ -72,6 +71,8 @@ class RandomBot:
         if "offer" in actions:
             for lot in game.sale_lots(player):
                 limit = game.trade_limit(player, lot)
+                if limit < 1:
+                    continue
                 price = min(limit, max(10, 10 * (1 + int(game.random("bot") * max(1, limit // 10)))))
                 choices.append({"type": "offer", "lot": lot, "price": price})
         if "sell" in actions:
@@ -79,6 +80,8 @@ class RandomBot:
             for lot in game.own_sale_lots(player):
                 buyer = self._pick(game, buyers)
                 limit = game.trade_limit(buyer, lot)
+                if limit < 1:
+                    continue
                 price = min(limit, max(10, 10 * (1 + int(game.random("bot") * max(1, limit // 10)))))
                 choices.append({"type": "sell", "lot": lot, "buyer": buyer.id, "price": price})
 

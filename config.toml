@@ -1,4 +1,5 @@
 [config]
+trade_limit = 3
 map = "moscow"
 start_cash = 1500
 round_limit = 200

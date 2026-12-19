@@ -4,8 +4,10 @@ import { Token, money } from './ui';
 
 const descriptions: Record<string,string> = {
   simple: 'Покупает свободные объекты и участвует в торгах с учётом резерва.',
-  builder: 'Застраивает собранные районы, выбирая самый выгодный прирост ренты.',
-  trader: 'Предлагает сделки, чтобы собрать район, и торгуется при продаже.',
+  build: 'Строит дома в собранных районах и предлагает выкупить недостающие участки.',
+  trading: 'Предлагает сделки, чтобы собрать район, и отвечает на предложения соперников.',
+  smart: 'Сам рассчитывает резерв, строит дома и делает встречные предложения.',
+  random: 'Выбирает случайное действие без учёта резерва.',
 };
 
 export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy:boolean; onStart:(options:Requests['new'])=>void}) {
@@ -46,7 +48,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
         </article>
         {bots.slice(0, count).map((code,i) =>
           <article key={i} className={'seat-card tone-'+(i+1)}>
-            <label className="seat-top" htmlFor={'bot-'+i}><Token id={i+1} /> Соперник {i+2}</label>
+            <label className="seat-top" htmlFor={'bot-'+i}><Token id={i+1} /> Соперник {i+1}</label>
             <select className="pick" name="bot" id={'bot-'+i} value={code}
               onChange={event => {
                 const value = event.target.value;
@@ -65,7 +67,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
           <label>Начальное число (seed)
             <input name="seed" type="number" min="0" max="4294967295" placeholder="Авто по времени" />
           </label>
-          <label>Резерв каждого бота, $
+          <label>Резерв для простого, строящего и торгующего ботов, $
             <input name="reserve" type="number" min="0" step="1" defaultValue="0" required />
           </label>
         </div>

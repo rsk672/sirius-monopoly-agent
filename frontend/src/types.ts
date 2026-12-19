@@ -26,8 +26,6 @@ export type Player = {
   id: number;
   name: string;
   kind: 'human' | 'bot';
-  style: string;
-  bot_params: { reserve?: number };
   cash: number;
   pos: number;
   jail: number;
@@ -46,11 +44,12 @@ export type Action =
   | { type: 'offer'; lot: number; price: number }
   | { type: 'counter'; price: number };
 
-// Снимок партии из play.py. Браузер передаёт его обратно целиком.
-export type Game = {
+// Клиенту достаточно номера партии и версии для следующего хода.
+type SessionRef = { game_id: string; version: number };
+
+export type Game = SessionRef & {
   players: Player[];
   seed: number;
-  rng: { dice: number; event: number; bot: number };
   owners: number[];
   mortgaged: boolean[];
   debts: {payer:number; recipient:number|null; amount:number; reason:string; move_after:boolean}[];
@@ -68,7 +67,6 @@ export type Game = {
   trade: { from: number; to: number; lot: number; price: number; countered?: boolean } | null;
   winner_ids: number[];
   end_type: 'capital' | 'survival' | null;
-  record: boolean;
   events: { round: number; text: string; kind: string; id: number }[];
   view: {
     actor: number;
@@ -85,9 +83,27 @@ export type Game = {
 
 // Тело каждого POST-запроса. Все три возвращают новый снимок Game.
 export type Requests = {
-  new: { bots: string[]; seed: number; bot_params: { reserve: number } };
-  action: { state: Game; action: Action };
-  advance: { state: Game };
+  new: { seed: number; bot_params: { reserve: number } } & (
+    { bot: string; opponents: number } | { bots: string[] }
+  );
+  action: SessionRef & { action: Action };
+  advance: SessionRef;
+};
+
+export type TournamentRequest = {
+  bots: { name: string; class: string; config: { reserve: number } }[];
+  round_count: number;
+  seed_start: number;
+};
+
+export type Standing = {
+  name: string;
+  games: number;
+  wins: number;
+  draws: number;
+  bankruptcies: number;
+  win_rate: number;
+  avg_place: number;
 };
 
 export type TradeAction = 'sell' | 'build' | 'offer' | 'counter';

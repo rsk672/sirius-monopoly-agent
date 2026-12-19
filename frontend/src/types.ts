@@ -18,6 +18,7 @@ export type Catalog = {
   board_size: number;
   cap: number;
   initial: number;
+  trade_limit: number;
   bots: Record<string, string>;
 };
 
@@ -58,7 +59,7 @@ export type Game = {
   round: number;
   phase: 'roll' | 'buy' | 'auction' | 'reply' | 'end' | 'transfer' | 'debt';
   built: boolean;
-  traded: boolean;
+  trade_count: number;
   doubles: number;
   last_card: {kind:string; title:string} | null;
   dice: [number, number] | null;
@@ -84,7 +85,7 @@ export type Game = {
 
 // Тело каждого POST-запроса. Все три возвращают новый снимок Game.
 export type Requests = {
-  new: { opponents: number; bot: string; seed: number; bot_params: { reserve: number } };
+  new: { bots: string[]; seed: number; bot_params: { reserve: number } };
   action: { state: Game; action: Action };
   advance: { state: Game };
 };

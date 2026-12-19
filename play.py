@@ -7,7 +7,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from bots import BOTS, bot_step, make_bot
-from engine import AREAS, BOARD, BOARD_SIZE, CHANCE_CARDS, CHEST_CARDS, ROUND_LIMIT, START_CASH, Game
+from engine import AREAS, BOARD, BOARD_SIZE, CHANCE_CARDS, CHEST_CARDS, ROUND_LIMIT, START_CASH, TRADE_LIMIT, Game
+
+BOT_SHORT_NAMES = {
+    "simple": "Простой", "trading": "Торговец", "build": "Строитель",
+    "smart": "Умный", "random": "Рандом",
+}
 
 ROOT = Path(__file__).parent.resolve()
 WEB = ROOT / "web"
@@ -32,6 +37,7 @@ def catalog():
     return {
         "board": [dict(asdict(tile), interest=tile.interest) for tile in BOARD],
         "AREAS": AREAS, "board_size": BOARD_SIZE, "cap": ROUND_LIMIT, "initial": START_CASH,
+        "trade_limit": TRADE_LIMIT,
         "bots": {code: bot["name"] for code, bot in BOTS.items()},
         "cards": {"chance": CHANCE_CARDS, "chest": CHEST_CARDS},
     }
@@ -58,8 +64,9 @@ def restore(state):
     game = Game(players, state["seed"])
     game.mortgaged = state.get("mortgaged", game.mortgaged)
     game.debts = state.get("debts", [])
+    game.trade_count = state.get("trade_count", int(state.get("traded", False)))
     for key in ("rng", "owners", "levels", "active", "round", "phase", "built",
-                "traded", "doubles", "dice", "last_move", "auction", "trade", "events",
+                "doubles", "dice", "last_move", "auction", "trade", "events",
                 "last_card", "winner_ids", "end_type"):
         setattr(game, key, state[key])
     return game
@@ -67,18 +74,30 @@ def restore(state):
 
 def handle_api(path, body):
     if path == "/api/new":
-        code = body["bot"]
-        if code not in BOTS:
-            raise ValueError("Выберите бота из списка.")
-        count = body.get("opponents", 1)
-        if type(count) is not int or not 1 <= count <= 3:
+        # Старые клиенты передают один тип бота для всех мест.
+        codes = body.get("bots")
+        if codes is None:
+            count = body.get("opponents", 1)
+            if type(count) is not int or not 1 <= count <= 3:
+                raise ValueError("Выберите от одного до трёх соперников.")
+            codes = [body.get("bot")] * count
+        if not isinstance(codes, list) or not 1 <= len(codes) <= 3:
             raise ValueError("Выберите от одного до трёх соперников.")
+        params = body.get("bot_params", {})
+        if not isinstance(params, dict):
+            raise ValueError("Проверьте параметры ботов.")
         roster = [{"name": "Вы", "kind": "human"}]
-        for name in ("Лев", "София", "Марк")[:count]:
-            roster.append({"name": name if count > 1 else BOTS[code]["name"],
-                           "kind": "bot", "style": code, "bot_params": body.get("bot_params", {})})
+        counts = {}
+        for code in codes:
+            if not isinstance(code, str) or code not in BOTS:
+                raise ValueError("Выберите бота из списка.")
+            counts[code] = counts.get(code, 0) + 1
+            name = BOT_SHORT_NAMES.get(code, BOTS[code]["name"])
+            roster.append({"name": f"{name} {counts[code]}",
+                           "kind": "bot", "style": code, "bot_params": params.copy()})
         game = Game(roster, body["seed"])
-        make_bot(game.players[1])  # Проверяем настройки до первого хода.
+        for player in game.players[1:]:
+            make_bot(player)
         return table(game)
 
     if path not in ("/api/action", "/api/advance"):

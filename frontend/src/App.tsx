@@ -5,7 +5,8 @@ import Setup from './Setup';
 import Table, { Assets } from './Table';
 import { TradeForm } from './TurnPanel';
 import { TileDetails } from './Board';
-import { Dialog, Rules } from './ui';
+import { Dialog } from './ui';
+import Rules from './Rules';
 
 const speeds: [number,string][] = [
   [850, 'Обычная · 850 мс'],
@@ -109,9 +110,8 @@ export default function App({ catalog }: {catalog:Catalog}) {
         )}
       </main>
       {modal && (
-        <Dialog onClose={() => setModal(null)}>
+        <Dialog kind={modal.kind} onClose={() => setModal(null)}>
           {modal.kind === 'settings' && <>
-            <h2>Настройки</h2>
             <fieldset className="theme-choice">
               <legend>Тема</legend>
               <button className="light" aria-pressed={theme === 'light'} onClick={() => changeTheme('light')}>☀ Белая</button>
@@ -124,9 +124,10 @@ export default function App({ catalog }: {catalog:Catalog}) {
             </label>
             <p>Задержка перед каждым действием бота. Изменение действует и в текущей партии.</p>
           </>}
-          {modal.kind === 'rules' && <Rules cap={catalog.cap} />}
+          {modal.kind === 'rules' && <Rules catalog={catalog} />}
           {modal.kind === 'error' && <p role="alert">{modal.text}</p>}
-          {game && modal.kind === "assets" && <Assets owner={modal.owner} catalog={catalog} game={game} onModal={setModal} />}
+          {game && modal.kind === "assets" && <Assets owner={modal.owner} catalog={catalog} game={game}
+            onModal={setModal} onAction={sendAction} busy={busy} />}
           {game && modal.kind === 'tile' && <TileDetails catalog={catalog} game={game} index={modal.index}
             busy={busy} onAction={sendAction} />}
           {game && modal.kind === 'trade' && (

@@ -34,6 +34,7 @@ MAP = conf["maps"][MAP_NAME]
 
 START_CASH = conf["config"]["start_cash"]
 ROUND_LIMIT = conf["config"]["round_limit"]
+TRADE_LIMIT = 3
 UINT32 = 0xFFFFFFFF
 
 CHANCE_CARDS = (
@@ -159,7 +160,8 @@ class Game:
         self.active = 0
         self.round = 1
         self.phase = "roll"
-        self.built = self.traded = False
+        self.built = False
+        self.trade_count = 0
         self.dice = self.last_move = self.auction = self.trade = None
         self.last_card = None
         self.winner_ids = []
@@ -337,9 +339,9 @@ class Game:
                 choices.append("release")
         if self.developable(player):
             choices.append("build")
-        if not self.traded and player.cash > 0 and self.sale_lots(player):
+        if self.trade_count < TRADE_LIMIT and player.cash > 0 and self.sale_lots(player):
             choices.append("offer")
-        if not self.traded and self.own_sale_lots(player) and any(
+        if self.trade_count < TRADE_LIMIT and self.own_sale_lots(player) and any(
                 p != player and not p.out and p.cash > 0 for p in self.players):
             choices.append("sell")
         return choices
@@ -388,7 +390,8 @@ class Game:
             if not self.players[self.active].out:
                 break
         self.phase = "roll"
-        self.built = self.traded = False
+        self.built = False
+        self.trade_count = 0
 
     def _pay(self, player, amount, recipient=None, *, reason, move_after=False):
         if self.debts or player.cash < amount:
@@ -589,7 +592,8 @@ class Game:
                 return False
             # Цена продавца уже определена. Как при встречной цене, отвечает покупатель.
             self.trade = {"from": buyer, "to": player.id, "lot": lot, "price": price, "countered": True}
-            self.phase, self.traded = "reply", True
+            self.phase = "reply"
+            self.trade_count += 1
             self.log(f"{player.name} · продажа «{BOARD[lot].name}» за {price} $", "trade")
         elif kind == "offer":
             price = action.get("price")
@@ -597,8 +601,9 @@ class Game:
                     or type(price) is not int or not 1 <= price <= self.trade_limit(player, lot)):
                 return False
             self.trade = {"from": player.id, "to": self.owners[lot], "lot": lot, "price": price}
-            self.phase, self.traded = "reply", True
-            self.log(f"{player.name} предлагает {price} за «{BOARD[lot].name}».", "trade")
+            self.phase = "reply"
+            self.trade_count += 1
+            self.log(f"{player.name} предлагает купить «{BOARD[lot].name}» за {price} $.", "trade")
         elif kind == "counter":
             deal = self.trade
             price = action.get("price")

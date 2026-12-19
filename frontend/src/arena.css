@@ -84,3 +84,13 @@ aside{display:grid;gap:15px;min-width:0}
   .jail-choice p{max-width:69cqw;line-height:1.2}
   .jail-choice .buttons button{padding:1cqw;line-height:1.2}
 }
+
+.cards .seat-card { min-width: 0; }
+.seat-card .pick { max-width: 100%; }
+@media (min-width: 980px) {
+  .cards:has(.seat-card:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cards:has(.seat-card:nth-child(3)) .pick { font-size: clamp(16px, 1.45vw, 20px); }
+}
+@media (min-width: 1180px) {
+  .cards:has(.seat-card:nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

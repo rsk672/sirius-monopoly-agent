@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { Modal } from './types';
 
 const formatter = new Intl.NumberFormat('ru-RU');
 export const money = (n: number) => formatter.format(n) + '\u00a0$';
@@ -7,8 +8,22 @@ export function Token({ id }: {id:number}) {
   return <span className={'token tone-' + id} aria-hidden="true">{id + 1}</span>;
 }
 
-export function Dialog({ onClose, children }: {onClose:()=>void; children:React.ReactNode}) {
+function outside(event: React.MouseEvent<HTMLDialogElement>) {
+  const box = event.currentTarget.getBoundingClientRect();
+  return event.target === event.currentTarget && (
+    event.clientX < box.left || event.clientX >= box.right ||
+    event.clientY < box.top || event.clientY >= box.bottom
+  );
+}
+
+export function Dialog({ onClose, children, kind }: {
+  onClose: () => void;
+  children: React.ReactNode;
+  kind: Modal['kind'];
+}) {
+  const title = kind === 'rules' ? 'Правила «Монополии»' : kind === 'settings' ? 'Настройки' : null;
   const ref = useRef<HTMLDialogElement>(null);
+  const startedOutside = useRef(false);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -18,56 +33,31 @@ export function Dialog({ onClose, children }: {onClose:()=>void; children:React.
   return (
     <dialog
       ref={ref}
-      aria-label="Подробности"
-      onCancel={(event) => {
+      className={kind === 'rules' ? 'rulebook' : undefined}
+      aria-label={title ?? 'Подробности'}
+      onPointerDown={event => { startedOutside.current = !!title && outside(event); }}
+      onClick={event => {
+        if (startedOutside.current && outside(event)) onClose();
+        startedOutside.current = false;
+      }}
+      onCancel={event => {
         event.preventDefault();
         onClose();
       }}
     >
+      {title && <header className="dialog-heading">
+        <h2>{title}</h2>
+        <button type="button" className="light" onClick={onClose} aria-label={kind === 'rules' ? 'Закрыть правила' : 'Закрыть настройки'}>
+          <span>Закрыть</span> <b aria-hidden="true">×</b>
+        </button>
+      </header>}
       {children}
-      <form
-        method="dialog"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onClose();
-        }}
-      >
+      {!title && <form method="dialog" onSubmit={event => {
+        event.preventDefault();
+        onClose();
+      }}>
         <button className="primary">Закрыть</button>
-      </form>
+      </form>}
     </dialog>
-  );
-}
-
-export function Rules({cap}: {cap:number}) {
-  return (
-    <>
-      <h2>Правила «Монополии»</h2>
-      <p>Каждый начинает с 1 500 $. Бросайте два кубика. За проход старта вы получаете 200 $.</p>
-      <ol>
-        <li>Свободную улицу, вокзал или коммунальную службу можно купить или выставить на аукцион.</li>
-        <li>
-          Соберите все улицы одного цвета, чтобы получать двойную ренту без домов. Нажмите на улицу перед броском,
-          чтобы купить дом или отель. За ход можно купить несколько домов или отелей. Стройте до четырёх
-          домов на каждой улице равномерно по району. Отель возвращает четыре дома банку. В банке 32 дома и 12 отелей.
-        </li>
-        <li>Банк покупает постройки за полцены. Продавайте их равномерно, начиная с самых застроенных улиц.
-          После продажи отеля останутся четыре дома. Если в банке их не хватает, можно продать все постройки района сразу.</li>
-        <li>Нажмите на свой объект, чтобы заложить его за сумму из карточки. Сначала продайте все постройки района.
-          Объект остаётся вашим, но не приносит ренту. Другие улицы продолжают приносить доход.
-          Для стройки нужно снять все залоги в районе.</li>
-        <li>Срока выкупа нет. Чтобы снять залог, верните банку сумму залога и ещё 10% с округлением вверх до целого доллара.
-          При покупке заложенного объекта можно сразу снять залог или заплатить только 10% и оставить его.
-          При последующем выкупе проценты платятся повторно.</li>
-        <li>На аукционе любая целая ставка выше текущей допустима в пределах баланса. Пас выводит из торгов.</li>
-        <li>До броска можно предложить одну сделку за ход. Участки застроенного района не продаются.</li>
-        <li>Дубль даёт ещё один бросок. Три подряд отправляют в тюрьму. Выйдите за 50 $, бесплатно по карточке или дублем за три попытки. После третьей неудачи заплатите 50 $ и двигайтесь по броску.</li>
-        <li>На клетках «Шанс» и «Общественная казна» игрок получает случайную карту.</li>
-        <li>Если денег на платёж не хватает, продайте постройки или заложите имущество. Банкротство наступает,
-          когда этих средств тоже недостаточно и больше нечего продать банку или заложить.</li>
-      </ol>
-      <p>
-        Побеждает последний оставшийся игрок или обладатель наибольшего капитала после {cap} раундов.
-      </p>
-    </>
   );
 }

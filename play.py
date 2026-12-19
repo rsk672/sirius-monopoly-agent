@@ -7,6 +7,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from bots.bots import BOTS, bot_step, make_bot
+from bots.base import Player
+
 from engine import AREAS, BOARD, BOARD_SIZE, CHANCE_CARDS, CHEST_CARDS, ROUND_LIMIT, START_CASH, Game
 
 ROOT = Path(__file__).parent.resolve()
@@ -53,7 +55,13 @@ def table(game):
 
 def restore(state):
     """Перед каждым действием собираем объект Game из снимка браузера."""
-    players = [{k: v for k, v in p.items() if k != "id"} for p in state["players"]]
+    for player in state["players"]:
+        game.players
+    players = [
+        {k: v for k, v in p.items() if k != "id"} for p in state["players"]
+    ]
+    players = [
+        Player(id=i, **profile) if profile["kind"] == "human" else BOTS[profile["style"]]["bot_class"](id=i, **profile) for i, profile in enumerate(roster)]
     game = Game(players, state["seed"])
     for key in ("rng", "owners", "levels", "active", "round", "phase", "built",
                 "traded", "doubles", "dice", "last_move", "auction", "trade", "events",
@@ -75,7 +83,6 @@ def handle_api(path, body):
             roster.append({"name": name if count > 1 else BOTS[code]["name"],
                            "kind": "bot", "style": code, "bot_params": body.get("bot_params", {})})
         game = Game(roster, body["seed"])
-        make_bot(game.players[1])  # Проверяем настройки до первого хода.
         return table(game)
 
     if path not in ("/api/action", "/api/advance"):
@@ -143,3 +150,4 @@ if __name__ == "__main__":
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+

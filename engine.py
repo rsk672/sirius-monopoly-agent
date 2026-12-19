@@ -5,7 +5,6 @@
 """
 from dataclasses import dataclass, field
 
-
 from pathlib import Path
 import tomllib
 
@@ -135,12 +134,19 @@ def random_streams(seed):
     return dict(dice=seed & UINT32, event=(seed ^ 123451) & UINT32,
                 bot=(seed ^ 993443) & UINT32)
 
+class Log:
+    def __str__(self) -> str:
+        return "Ничего не произошло."
+
+class EndLog(Log):
+    def __str__(self) -> str:
+        return "Партия окончена."
 
 class Game:
-    def __init__(self, roster, seed=42, record=True):
-        if not 2 <= len(roster) <= 4:
+    def __init__(self, players, seed=42, record=True, logger=print):
+        if not 2 <= len(players) <= 4:
             raise ValueError("За столом должно быть от 2 до 4 участников.")
-        self.players = [Player(id=i, **profile) for i, profile in enumerate(roster)]
+        self.players = players
         self.doubles = 0
         self.seed = seed
         self.rng = random_streams(seed)
@@ -156,6 +162,7 @@ class Game:
         self.end_type = None
         self.record = record
         self.events = []
+        self.logger = logger
 
     def random(self, stream):
         n = self.rng[stream] = (self.rng[stream] + 0x6D2B79F5) & UINT32
@@ -172,6 +179,7 @@ class Game:
         return self.players[self.active]
 
     def log(self, text, kind="game", player_id=None):
+        self.logger(text)
         if self.record:
             self.events.insert(0, dict(round=self.round, text=text, kind=kind,
                                        id=self.active if player_id is None else player_id))

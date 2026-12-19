@@ -5,6 +5,9 @@
 .tile:focus-visible{z-index:2}
 .tile strong{font-size:2.6cqw;color:#6550bf}
 .tile small{font-size:1.23cqw;font-weight:600}
+.tile .pledged{color:white;background:#853759;border-radius:.35cqw;padding:.24cqw .45cqw}
+.bank-options{display:grid;gap:9px;padding:12px;margin:12px 0;border:1px solid var(--line);border-radius:12px}
+.bank-options b{font-size:15px}
 .tile b{max-width:100%}
 .stripe{position:absolute;background:var(--stripe);inset:0 0 auto;height:1.55cqw}
 .bottom:has(.stripe){padding-top:1.7cqw}
@@ -29,15 +32,17 @@
 .moscow{margin-top:1.2cqw;letter-spacing:.78cqw;color:#bebcdd;font-weight:800;font-size:1.35cqw}
 .controls,.decision,.buttons,.dice{display:flex;align-items:center;justify-content:center;gap:1cqw}
 .controls,.decision{flex-direction:column;text-align:center;min-height:0}
-.controls{gap:2.1cqw;font-size:1.9cqw;padding:1cqw}
+.controls{overflow:auto;justify-content:safe center;gap:1.35cqw;font-size:1.9cqw;padding:1cqw}
 .decision{padding:0;gap:1.45cqw}
 .decision h2{font-size:3cqw}
 .buttons{flex-wrap:wrap}
 .controls button,.controls input{padding:1cqw 1.6cqw;font-size:1.85cqw;border-radius:.9cqw}
 .bids input{width:13cqw;margin:0}
 .bids .buttons+.buttons{margin-top:1.4cqw}
-.dice{gap:2cqw}
-.dice span{width:7.7cqw;aspect-ratio:1;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);gap:.6cqw;padding:1.2cqw;background:#fffcf6;border-radius:1.4cqw;box-shadow:0 .55cqw #c8bfb4,0 1.1cqw 1.2cqw #080b19;transform:rotate(-10deg)}
+.controls>*{flex:none}
+.payment{max-width:100%;font-size:max(10px,1.8cqw);line-height:1.2;overflow-wrap:anywhere}
+.dice{gap:1.5cqw}
+.dice span{width:5.5cqw;aspect-ratio:1;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);gap:.4cqw;padding:.8cqw;background:#fffcf6;border-radius:1.4cqw;box-shadow:0 .55cqw #c8bfb4,0 1.1cqw 1.2cqw #080b19;transform:rotate(-10deg)}
 .dice span+span{transform:rotate(12deg)}
 .dice i{background:#212640;border-radius:50%}
 aside{display:grid;gap:15px;min-width:0}
@@ -69,11 +74,9 @@ aside{display:grid;gap:15px;min-width:0}
   .owner{font-size:1.9cqw;width:2.5cqw;height:2.5cqw}
   .controls,.controls button,.controls input{font-size:clamp(10px,2.7cqw,14px)}
   .controls button,.controls input{padding:1.2cqw}
-  .controls:has(.buttons button:nth-child(3)) .dice{display:none}
   .decision h2{font-size:3.6cqw}
   .bids input{width:16cqw}
 }
-.controls:has(.jail-choice) .dice{display:none}
 .jail-choice p{max-width:60cqw}
 .jail-choice .buttons{max-width:68cqw}
 @media(max-width:680px){

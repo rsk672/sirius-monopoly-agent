@@ -13,7 +13,9 @@ export function TradeForm({catalog,game,action,initialLot,onSubmit}: Pick<TableP
   const lots=building?build:buying?sale.filter(i=>game.owners[i]===partner):sell;
   const lot=counter?game.trade!.lot:selected!==undefined && lots.includes(selected)?selected:lots[0];
   const tile=catalog.board[lot];
-  const max=game.players[counter?game.trade!.from:mode==='sell'?partner:actor]?.cash;
+  const pledged=game.mortgaged[lot];
+  const buyerCash=game.players[counter?game.trade!.from:mode==='sell'?partner:actor]?.cash;
+  const max=buyerCash-(pledged?tile.interest:0);
   const min=counter?game.trade!.price+1:1;
   if (actor!==0 || !actions.includes(mode)) return <>
     <h2>Сделка</h2><p>{game.phase!=='roll' || actor!==0?'Предложить сделку можно перед своим броском.':game.traded?'В этом ходу уже была сделка.':'Нет доступных объектов для сделки. Участки застроенного района нельзя передавать.'}</p>
@@ -40,13 +42,14 @@ export function TradeForm({catalog,game,action,initialLot,onSubmit}: Pick<TableP
         {partners.map(p=><option key={p.id} value={p.id}>{p.name} · {money(p.cash)}</option>)}
       </select></label>}
       {!counter && <label>Объект<select value={lot} onChange={e=>select(+e.target.value)}>
-        {lots.map(i=><option key={i} value={i}>{catalog.board[i].name}</option>)}
+        {lots.map(i=><option key={i} value={i}>{catalog.board[i].name}{game.mortgaged[i]?' · в залоге':''}</option>)}
       </select></label>}
       {building?<p>{game.levels[lot]===4?'Отель':'Дом №'+(game.levels[lot]+1)} за {money(tile.build)} · рента вырастет до {money(tile.rents[game.levels[lot]+1])}</p>:<>
-        <p>Номинал {money(tile.price)} · доступно {money(max)}</p>
+        {pledged && <p>Объект в залоге. Покупатель дополнительно платит банку {money(tile.interest)}, чтобы оставить залог, или {money(tile.mortgage+tile.interest)}, чтобы его снять.</p>}
+        <p>Номинал {money(tile.price)} · {max<min?'У покупателя недостаточно денег':'Максимальная цена '+money(max)}</p>
         <label>Цена, $<input key={mode+lot+':'+partner} name="price" type="number" min={min} max={max} required defaultValue={Math.min(max,Math.max(min,tile.price))}/></label>
       </>}
-      <button className="primary">{building?'Построить':'Отправить предложение'}</button>
+      <button className="primary" disabled={!building && max<min}>{building?'Построить':'Отправить предложение'}</button>
     </form>
   </>;
 }
@@ -73,7 +76,7 @@ function JailChoice({player, actions, busy, onAction}: Pick<TableProps,'busy'|'o
       ? 'Дубль освобождает сразу. Без дубля ход закончится.'
       : canPay
         ? 'Без дубля вы заплатите 50 $ и пойдёте по броску.'
-        : 'Без дубля придётся заплатить 50 $. Денег не хватит, и вы обанкротитесь.'}</p>
+        : 'Без дубля придётся найти 50 $ для выхода или объявить банкротство.'}</p>
     <div className="buttons">
       <button className="primary" disabled={busy} onClick={() => onAction({type:'roll'})}>
         Бросить на дубль
@@ -90,6 +93,30 @@ function JailChoice({player, actions, busy, onAction}: Pick<TableProps,'busy'|'o
 
 export default function TurnPanel({catalog,game,busy,onAction,onModal}: TableProps) {
   const {phase,auction,trade,view}=game, p=game.players[view.actor], human=p.kind==='human';
+  if (phase==='debt') {
+    const debt=game.debts[0];
+    const target=debt.recipient===null?'Банк':game.players[debt.recipient].name;
+    return <section className="decision" aria-live="polite">
+      <h2>{human?'Не хватает денег':p.name+' ищет средства'}</h2>
+      <p>{debt.reason} · {target} · {money(debt.amount)}</p>
+      {human && <>
+        <p>Нужно ещё {money(debt.amount-p.cash)}. Платёж пройдёт автоматически.</p>
+        <button className="primary" disabled={busy} onClick={()=>onModal({kind:'assets',owner:p.id})}>Заложить или продать постройки</button>
+      </>}
+    </section>;
+  }
+  if (phase==='transfer') {
+    const lot=trade!.lot, tile=catalog.board[lot];
+    return <section className="decision">
+      <h2>{tile.name} в залоге</h2>
+      <p>При выкупе позже проценты придётся заплатить ещё раз.</p>
+      {human && <div className="buttons">
+        <button className="primary" disabled={busy || !view.bank.redeem[lot]}
+          onClick={()=>onAction({type:'redeem',lot})}>Снять за {money(tile.mortgage+tile.interest)}</button>
+        <button className="light" disabled={busy} onClick={()=>onAction({type:'keep_mortgage'})}>Оставить за {money(tile.interest)}</button>
+      </div>}
+    </section>;
+  }
   if (human && phase === 'roll' && p.jail > 0) {
     return <JailChoice player={p} actions={view.actions} busy={busy} onAction={onAction}/>;
   }
@@ -101,6 +128,7 @@ export default function TurnPanel({catalog,game,busy,onAction,onModal}: TablePro
   if(phase==='buy') info=human && !view.actions.includes('buy')?'Недостаточно денег':('После покупки '+money(p.cash-catalog.board[p.pos].price));
   if(auction) info=(auction.leader<0?'Первая ставка от 1 $':game.players[auction.leader].name+' · '+money(auction.bid))+' · '+(human?'до '+money(p.cash):'ставит '+p.name);
   if(trade) info=catalog.board[trade.lot].name+' · '+money(trade.price);
+  if(trade && game.mortgaged[trade.lot]) info+=' · в залоге, покупатель платит банку от '+money(catalog.board[trade.lot].interest);
   return <div className="decision">
     <h2>{title}</h2>
     {info && <p>{info}</p>}

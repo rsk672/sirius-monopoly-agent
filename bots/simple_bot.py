@@ -12,6 +12,19 @@ class SimpleBot(Player):
     def choose_action(self, game: Game):
         budget = self.cash - self.reserve
 
+        if game.phase == "debt":
+            options = game.bank_options()
+            for kind in ("mortgage", "sell_building", "sell_group"):
+                if options[kind]:
+                    lot = min(options[kind], key=lambda i: game.rent(i) / options[kind][i])
+                    return {"type": kind, "lot": lot}
+
+        if game.phase == "transfer":
+            lot = game.trade["lot"]
+            if BOARD[lot].mortgage + BOARD[lot].interest <= budget:
+                return {"type": "redeem", "lot": lot}
+            return {"type": "keep_mortgage"}
+
         if game.phase == "buy":
             lot = BOARD[self.pos]
             if "buy" in game.actions() and lot.price <= budget:
@@ -26,6 +39,19 @@ class SimpleBot(Player):
             return {"type": "pass"}
 
         if game.phase == "reply":
+            deal = game.trade
+            lot = deal["lot"]
+            if game.mortgaged[lot]:
+                tile = BOARD[lot]
+                value = tile.price - tile.mortgage
+                if deal["from"] == player.id:
+                    if deal["price"] + tile.interest <= min(value, budget):
+                        return {"type": "accept"}
+                elif deal["price"] >= value:
+                    return {"type": "accept"}
             return {"type": "reject"}
 
+        for lot, cost in game.bank_options()["redeem"].items():
+            if cost <= budget:
+                return {"type": "redeem", "lot": lot}
         return {"type": "roll"}

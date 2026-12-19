@@ -89,10 +89,10 @@ export default function App({ catalog }: {catalog:Catalog}) {
     <>
       <header className="mast">
         <div className="shell mast-inner">
-          <div className="brand">
+          <a className="brand" href="/" title="На главную">
             <span className="mark" aria-hidden="true"><i /><i /><i /><i /></span>
             Монополия
-          </div>
+          </a>
           <button className="rules" onClick={() => setModal({ kind: 'rules' })}>Правила</button>
           <button className="light settings" aria-label="Настройки" onClick={() => setModal({ kind: 'settings' })}>
             <span aria-hidden="true">⚙</span><span> Настройки</span>
@@ -127,7 +127,8 @@ export default function App({ catalog }: {catalog:Catalog}) {
           {modal.kind === 'rules' && <Rules cap={catalog.cap} />}
           {modal.kind === 'error' && <p role="alert">{modal.text}</p>}
           {game && modal.kind === "assets" && <Assets owner={modal.owner} catalog={catalog} game={game} onModal={setModal} />}
-          {game && modal.kind === 'tile' && <TileDetails catalog={catalog} game={game} index={modal.index} />}
+          {game && modal.kind === 'tile' && <TileDetails catalog={catalog} game={game} index={modal.index}
+            busy={busy} onAction={sendAction} />}
           {game && modal.kind === 'trade' && (
             <TradeForm initialLot={modal.lot} catalog={catalog} game={game} action={modal.action} onSubmit={sendAction} />
           )}

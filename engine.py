@@ -1,7 +1,7 @@
 """Правила классической учебной версии «Монополии».
 
-Один вызов ``game.apply(action)`` — одно решение игрока. Состояние остаётся
-простым JSON-снимком, поэтому браузер может восстановить партию на сервере.
+Один вызов ``game.apply(action)`` — одно решение игрока. Партия хранит объекты
+игроков от первого решения до завершения игры.
 """
 from dataclasses import dataclass, field
 
@@ -9,9 +9,9 @@ from pathlib import Path
 import tomllib
 
 from logs import (
-    AuctionLog, AuctionPassLog, BankrupcyLog, BidLog, BuildLog, CardLog,
+    AuctionLog, AuctionPassLog, BankruptcyLog, BidLog, BuildLog, CardLog, CashLog,
     CounterOfferLog, EndLog, GoToJailLog, JailExitLog, JailPaymentLog,
-    JailRollLog, Log, MoveLog, OfferLog, PurchaseLog, RejectOfferLog,
+    JailRollLog, Log, MortgageRentLog, MoveLog, OfferLog, PurchaseLog, RejectOfferLog,
     RentPaymentLog, RentRollLog, RepairLog, SellLog, StartCashLog,
     TaxPaymentLog, UnsoldLotLog,
 )
@@ -41,6 +41,7 @@ MAP = conf["maps"][MAP_NAME]
 
 START_CASH = conf["config"]["start_cash"]
 ROUND_LIMIT = conf["config"]["round_limit"]
+TRADE_LIMIT = conf["config"].get("trade_limit", 1)
 UINT32 = 0xFFFFFFFF
 
 CHANCE_CARDS = (
@@ -135,25 +136,29 @@ UTILITIES = tuple(i for i, tile in enumerate(BOARD) if tile.kind == "utility")
 class Player:
     id: int
     name: str
-    style: str = "simple"
-    kind: str = "bot"
+    kind: str = "human"
     cash: int = START_CASH
     pos: int = 0
     out: bool = False
     jail: int = 0  # Осталось попыток выбросить дубль
     tokens: list = field(default_factory=list)
     last_roll: list = field(default_factory=list)
-    bot_params: dict = field(default_factory=dict)
 
 
 def random_streams(seed):
-    return dict(dice=seed & UINT32, event=(seed ^ 123451) & UINT32,
-                bot=(seed ^ 993443) & UINT32)
+    return dict(dice=seed & UINT32, event=(seed ^ 123451) & UINT32)
 
 
 class Game:
-    def __init__(self, players, seed=42, record=True, logger=print):
+    def __init__(self, players, seed=42, record=True, logger=None):
+        if not 2 <= len(players) <= 4:
+            raise ValueError("За столом должно быть от 2 до 4 участников.")
+        if any(p.id != seat for seat, p in enumerate(players)):
+            raise ValueError("Номер игрока должен совпадать с его местом за столом.")
+        if type(seed) is not int or not 0 <= seed <= UINT32:
+            raise ValueError("Seed должен быть целым числом от 0 до 4294967295.")
         self.players = players
+        self.bankruptcies = {}  # id → причина, в порядке выбытия
         self.doubles = 0
         self.seed = seed
         self.rng = random_streams(seed)
@@ -164,7 +169,8 @@ class Game:
         self.active = 0
         self.round = 1
         self.phase = "roll"
-        self.built = self.traded = False
+        self.built = False
+        self.trade_count = 0
         self.dice = self.last_move = self.auction = self.trade = None
         self.last_card = None
         self.winner_ids = []
@@ -174,6 +180,9 @@ class Game:
         self.logger = logger
 
     def random(self, stream):
+        # Решения стратегии не сдвигают броски кубиков и выбор карточек.
+        if stream == "bot":
+            return self.actor.rng.random()
         n = self.rng[stream] = (self.rng[stream] + 0x6D2B79F5) & UINT32
         t = ((n ^ (n >> 15)) * (n | 1)) & UINT32
         t ^= (t + (t ^ (t >> 7)) * (t | 61)) & UINT32
@@ -192,9 +201,13 @@ class Game:
         return self.players[self.active]
 
     def log(self, entry: Log):
-        self.logger(entry)
+        if self.logger:
+            self.logger(entry)
         if self.record:
-            self.events.insert(0, entry)
+            # Снимок для интерфейса. В нём нет ссылок на живых игроков.
+            player = getattr(entry, "player", None)
+            self.events.insert(0, dict(round=self.round, text=str(entry), kind=entry.category,
+                                       id=player.id if player else self.active))
             del self.events[200:]
 
     def _group_complete(self, owner, group):
@@ -298,7 +311,7 @@ class Game:
             label = "продажа отеля" if self.levels[lot] == 5 else "продажа дома"
             self.levels[lot] -= 1
         player.cash += amount
-        self.log(f"Банк → {player.name} · {amount} $ · {label} · {tile.name}", "cash", player.id)
+        self.log(CashLog(player, f"Банк → {player.name} · {amount} $ · {label} · {tile.name}"))
         if self.phase == "debt":
             self._advance()
         return True
@@ -343,9 +356,9 @@ class Game:
                 choices.append("release")
         if self.developable(player):
             choices.append("build")
-        if not self.traded and player.cash > 0 and self.sale_lots(player):
+        if self.trade_count < TRADE_LIMIT and player.cash > 0 and self.sale_lots(player):
             choices.append("offer")
-        if not self.traded and self.own_sale_lots(player) and any(
+        if self.trade_count < TRADE_LIMIT and self.own_sale_lots(player) and any(
                 p != player and not p.out and p.cash > 0 for p in self.players):
             choices.append("sell")
         return choices
@@ -394,7 +407,8 @@ class Game:
             if not self.players[self.active].out:
                 break
         self.phase = "roll"
-        self.built = self.traded = False
+        self.built = False
+        self.trade_count = 0
 
     def _pay(self, player, amount, recipient=None, *, reason, move_after=False):
         if self.debts or player.cash < amount:
@@ -409,14 +423,15 @@ class Game:
         if recipient is not None:
             recipient.cash += paid
         target = recipient.name if recipient else "Банк"
-        self.log(f"{player.name} → {target} · {paid} $ · {reason}", "cash", player.id)
+        self.log(CashLog(player, f"{player.name} → {target} · {paid} $ · {reason}"))
         if paid < amount:
             player.out = True
+            self.bankruptcies[player.id] = reason
             player.tokens.clear()
             for i, owner in enumerate(self.owners):
                 if owner == player.id:
                     self.owners[i], self.levels[i], self.mortgaged[i] = -1, 0, False
-            self.log(BankrupcyLog(player))
+            self.log(BankruptcyLog(player))
 
     def _jail(self, player):
         player.pos, player.jail, self.doubles = 10, 3, 0
@@ -450,7 +465,7 @@ class Game:
             reason = card["title"].split(" (", 1)[0]
             if card["gain"] > 0:
                 player.cash += card["gain"]
-                self.log(f'Банк → {player.name} · {card["gain"]} $ · {reason}', "cash")
+                self.log(CashLog(player, f'Банк → {player.name} · {card["gain"]} $ · {reason}'))
             else:
                 self._pay(player, -card["gain"], reason=reason)
         else:
@@ -514,7 +529,7 @@ class Game:
                 self.phase = "buy"
                 return
             if self.mortgaged[player.pos]:
-                self.log(f"«{tile.name}» в залоге. Ренты нет.", "move")
+                self.log(MortgageRentLog(player, tile))
             elif owner != player.id:
                 cost = self.rent(player.pos)
                 if card and card.get("station"):
@@ -538,8 +553,6 @@ class Game:
 
     def _acquire(self, player, lot, price):
         player.cash -= price
-        owner = self.owners[lot]
-        seller = self.players[owner].name if owner >= 0 else "Банк"
         self.owners[lot] = player.id
         self.log(PurchaseLog(player, BOARD[lot], price))
 
@@ -598,7 +611,8 @@ class Game:
                 return False
             # Цена продавца уже определена. Как при встречной цене, отвечает покупатель.
             self.trade = {"from": buyer, "to": player.id, "lot": lot, "price": price, "countered": True}
-            self.phase, self.traded = "reply", True
+            self.phase = "reply"
+            self.trade_count += 1
             self.log(SellLog(player, self.players[buyer], BOARD[lot], price))
         elif kind == "offer":
             price = action.get("price")
@@ -606,7 +620,8 @@ class Game:
                     or type(price) is not int or not 1 <= price <= self.trade_limit(player, lot)):
                 return False
             self.trade = {"from": player.id, "to": self.owners[lot], "lot": lot, "price": price}
-            self.phase, self.traded = "reply", True
+            self.phase = "reply"
+            self.trade_count += 1
             self.log(OfferLog(player, BOARD[lot], price))
         elif kind == "counter":
             deal = self.trade

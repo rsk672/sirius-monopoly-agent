@@ -1,7 +1,8 @@
-import type { Catalog, Game, Requests } from './types';
+import type { Catalog, Game, Requests, Standing, TournamentRequest } from './types';
 
 // Запросы к серверу в play.py. Тело запроса и ответ передаём как JSON.
 export function api(path: 'catalog'): Promise<Catalog>;
+export function api(path: 'tournament', body: TournamentRequest): Promise<Standing[]>;
 export function api<P extends keyof Requests>(path: P, body: Requests[P]): Promise<Game>;
 export async function api(path: string, body?: object) {
   const options = body ? {

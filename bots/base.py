@@ -1,13 +1,15 @@
-from dataclasses import dataclass, field
-from engine import Game
+"""Общий для стратегий игрок. Создаётся один раз на партию."""
+from random import Random
 
-@dataclass
-class Player:
-    id: int
-    name: str
-    kind: str = "bot"
-    cash: int = 0
-    pos: int = 0
-    out: bool = False
-    jail: int = 0  # Осталось попыток выбросить дубль
-    tokens: list = field(default_factory=list)
+from engine import Game, Player
+
+
+class Bot(Player):
+    def __init__(self, id: int, name: str, seed: int, strategy):
+        super().__init__(id=id, name=name, kind="bot")
+        self.strategy = strategy
+        # Пересадка игрока за столом не меняет его поток случайных чисел.
+        self.rng = Random(f"{seed}:bot:{name}")
+
+    def choose_action(self, game: Game) -> dict:
+        return self.strategy.choose_action(game)

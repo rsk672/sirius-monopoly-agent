@@ -1,6 +1,11 @@
-"""Зарегистрированные классы ботов доступны в форме новой партии."""
+"""Список стратегий и общий способ создать бота для сайта и турнира."""
+from dataclasses import dataclass
+
+from bots.base import Bot
 from bots.simple_bot import SimpleBot
+
 BOTS = {}
+
 
 def register_bot(code, name, bot_class):
     BOTS[code] = {"name": name, "bot_class": bot_class}
@@ -9,15 +14,28 @@ def register_bot(code, name, bot_class):
 register_bot("simple", "Стратегический ИИ", SimpleBot)
 
 
-def make_bot(player):
-    """Настройки принадлежат конкретному игроку в конкретной партии."""
-    bot_class = BOTS[player.style]["bot_class"]
-    return bot_class(**player.bot_params)
+@dataclass
+class BotConfig:
+    name: str
+    code: str
+    params: dict
+
+    def create(self, seat, seed):
+        if self.code not in BOTS:
+            raise ValueError(f"Неизвестный бот {self.code!r}.")
+        if not isinstance(self.params, dict):
+            raise ValueError("Проверьте параметры бота.")
+        strategy = BOTS[self.code]["bot_class"](**self.params)
+        return Bot(seat, self.name, seed, strategy)
 
 
 def bot_step(game):
-    """Одно решение. Бот предлагает действие, движок его проверяет."""
+    """Одно успешное действие. После него game.actor может измениться."""
     bot = game.actor
+    if game.phase == "end" or bot.kind != "bot":
+        raise ValueError("Сейчас бот не может ходить.")
     action = bot.choose_action(game)
     if not game.apply(action):
-        raise ValueError(f"{bot.name} выбрал недопустимое действие {action}.")
+        raise ValueError(f"Seed {game.seed}, раунд {game.round}, {game.phase}: "
+                         f"{bot.name} выбрал недопустимое действие {action}.")
+    return action

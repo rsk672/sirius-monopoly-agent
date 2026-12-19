@@ -18,7 +18,7 @@ export function TradeForm({catalog,game,action,initialLot,onSubmit}: Pick<TableP
   const max=buyerCash-(pledged?tile.interest:0);
   const min=counter?game.trade!.price+1:1;
   if (actor!==0 || !actions.includes(mode)) return <>
-    <h2>Сделка</h2><p>{game.phase!=='roll' || actor!==0?'Предложить сделку можно перед своим броском.':game.traded?'В этом ходу уже была сделка.':'Нет доступных объектов для сделки. Участки застроенного района нельзя передавать.'}</p>
+    <h2>Сделка</h2><p>{game.phase!=='roll' || actor!==0?'Предложить сделку можно перед своим броском.':game.trade_count>=catalog.trade_limit?'Лимит предложений на этот ход исчерпан.':'Нет доступных объектов для сделки. Участки застроенного района нельзя передавать.'}</p>
   </>;
   function submit(e:React.FormEvent<HTMLFormElement>) {
     e.preventDefault();

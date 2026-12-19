@@ -1,16 +1,16 @@
 """Стратегия покупки участков с заданным денежным резервом."""
-from engine import BOARD, Game
-from bots.base import Player
+from engine import BOARD
 
-class SimpleBot(Player):
-    def __init__(self, *args, reserve=0, **kwargs):
-        super().__init__(*args, **kwargs)
+
+class SimpleBot:
+    def __init__(self, reserve=0):
         if type(reserve) is not int or reserve < 0:
             raise ValueError("Резерв должен быть целым числом от нуля.")
         self.reserve = reserve
 
-    def choose_action(self, game: Game):
-        budget = self.cash - self.reserve
+    def choose_action(self, game):
+        player = game.actor
+        budget = player.cash - self.reserve
 
         if game.phase == "debt":
             options = game.bank_options()
@@ -26,7 +26,7 @@ class SimpleBot(Player):
             return {"type": "keep_mortgage"}
 
         if game.phase == "buy":
-            lot = BOARD[self.pos]
+            lot = BOARD[player.pos]
             if "buy" in game.actions() and lot.price <= budget:
                 return {"type": "buy"}
             return {"type": "auction"}

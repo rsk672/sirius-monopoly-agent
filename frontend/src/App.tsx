@@ -2,6 +2,7 @@ import type { Action, Catalog, Game, Modal, Requests } from './types';
 import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import Setup from './Setup';
+import Tournament from './Tournament';
 import Table, { Assets } from './Table';
 import { TradeForm } from './TurnPanel';
 import { TileDetails } from './Board';
@@ -25,6 +26,7 @@ function savedDelay() {
 }
 
 export default function App({ catalog }: {catalog:Catalog}) {
+  const [tournament, setTournament] = useState(false);
   const [game, setGame] = useState<Game|null>(null);
   const [modal, setModal] = useState<Modal|null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,12 +71,12 @@ export default function App({ catalog }: {catalog:Catalog}) {
 
   function sendAction(action:Action) {
     if (!game) return;
-    return request('action', { state: game, action });
+    return request('action', { game_id: game.game_id, version: game.version, action });
   }
 
   function step() {
     if (!game) return;
-    return request('advance', { state: game });
+    return request('advance', { game_id: game.game_id, version: game.version });
   }
 
   // Как только ход переходит боту, просим Python сделать одно действие.
@@ -93,6 +95,9 @@ export default function App({ catalog }: {catalog:Catalog}) {
             <span className="mark" aria-hidden="true"><i /><i /><i /><i /></span>
             Монополия
           </a>
+          {!game && <button className="light" disabled={busy} onClick={() => setTournament(!tournament)}>
+            {tournament ? '← К игре' : 'Турнир ботов'}
+          </button>}
           <button className="rules" onClick={() => setModal({ kind: 'rules' })}>Правила</button>
           <button className="light settings" aria-label="Настройки" onClick={() => setModal({ kind: 'settings' })}>
             <span aria-hidden="true">⚙</span><span> Настройки</span>
@@ -104,6 +109,8 @@ export default function App({ catalog }: {catalog:Catalog}) {
         {game ? (
           <Table catalog={catalog} game={game} busy={busy}
             onAction={sendAction} onModal={setModal} />
+        ) : tournament ? (
+          <Tournament catalog={catalog} />
         ) : (
           <Setup catalog={catalog} busy={busy} onStart={options => request('new', options)} />
         )}

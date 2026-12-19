@@ -1,14 +1,24 @@
+import { useState } from 'react';
 import type { Catalog, Requests } from './types';
 import { Token, money } from './ui';
 
+const descriptions: Record<string,string> = {
+  simple: 'Покупает свободные объекты и участвует в торгах с учётом резерва.',
+  build: 'Строит дома в собранных районах и предлагает выкупить недостающие участки.',
+  trading: 'Предлагает сделки, чтобы собрать район, и отвечает на предложения соперников.',
+  smart: 'Сам рассчитывает резерв, строит дома и делает встречные предложения.',
+  random: 'Выбирает случайное действие без учёта резерва.',
+};
+
 export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy:boolean; onStart:(options:Requests['new'])=>void}) {
+  const [count,setCount] = useState(1);
+  const [bots,setBots] = useState(() => Array<string>(3).fill(Object.keys(catalog.bots)[0]));
   function start(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const seed = form.get('seed');
     onStart({
-      bot: String(form.get('bot')),
-      opponents: Number(form.get('opponents')),
+      bots: bots.slice(0, count),
       seed: seed === '' ? (Date.now() >>> 0) : Number(seed),
       bot_params: { reserve: Number(form.get('reserve')) },
     });
@@ -33,25 +43,31 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
           <h3 className="pick">Вы</h3>
           <p>Бросьте кубики. Нажмите на участок, чтобы посмотреть его цену и аренду.</p>
           <label>Соперники
-            <select name="opponents"><option value="1">1 бот</option><option value="2">2 бота</option><option value="3">3 бота</option></select>
+            <select name="opponents" value={count} onChange={event=>setCount(Number(event.target.value))}><option value="1">1 бот</option><option value="2">2 бота</option><option value="3">3 бота</option></select>
           </label>
         </article>
-        <article className="seat-card tone-1">
-          <label className="seat-top" htmlFor="bot"><Token id={1} /> Соперник</label>
-          <select className="pick" name="bot" id="bot">
-            {Object.entries(catalog.bots).map(([id, name]) =>
-              <option key={id} value={id}>{name}</option>
-            )}
-          </select>
-          <p>Резерв задаёт сумму, которую бот старается сохранить при покупках.</p>
-        </article>
+        {bots.slice(0, count).map((code,i) =>
+          <article key={i} className={'seat-card tone-'+(i+1)}>
+            <label className="seat-top" htmlFor={'bot-'+i}><Token id={i+1} /> Соперник {i+1}</label>
+            <select className="pick" name="bot" id={'bot-'+i} value={code}
+              onChange={event => {
+                const value = event.target.value;
+                setBots(previous => previous.map((bot,j) => i===j ? value : bot));
+              }}>
+              {Object.entries(catalog.bots).map(([id,name]) =>
+                <option key={id} value={id}>{name}</option>
+              )}
+            </select>
+            <p>{descriptions[code] ?? 'Выбранная стратегия будет управлять этим соперником.'}</p>
+          </article>
+        )}
       </div>
       <div className="launch">
         <div className="config">
           <label>Начальное число (seed)
             <input name="seed" type="number" min="0" max="4294967295" placeholder="Авто по времени" />
           </label>
-          <label>Резерв бота, $
+          <label>Резерв для простого, строящего и торгующего ботов, $
             <input name="reserve" type="number" min="0" step="1" defaultValue="0" required />
           </label>
         </div>

@@ -1,0 +1,79 @@
+dialog.rulebook {
+  width: min(1000px, 94vw);
+  height: min(820px, 88vh);
+  height: min(820px, 88dvh);
+  max-width: 96vw;
+  max-height: 94dvh;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: 0 24px 80px #080b1c66;
+  --tint: color-mix(in srgb, var(--lime) 10%, var(--paper));
+}
+.rulebook[open] {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 232px minmax(0, 1fr);
+}
+.rulebook .dialog-heading {
+  grid-column: 1 / -1;
+  padding: 18px 26px;
+  border-bottom: 1px solid var(--line);
+}
+.dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dialog-heading h2 { margin: 0; padding: 0; font-size: clamp(19px, 3vw, 26px); }
+.dialog-heading button { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.dialog-heading b { font-size: 23px; line-height: 1; }
+.rulebook nav, .rule-text { overflow: auto; overscroll-behavior: contain; }
+.rulebook nav {
+  padding: 16px 10px;
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper) 70%, var(--line));
+}
+.rulebook nav button {
+  display: flex;
+  width: 100%;
+  gap: 10px;
+  align-items: baseline;
+  padding: 12px 10px;
+  text-align: left;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.rulebook nav button span { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--lime); }
+.rulebook nav button:hover { background: var(--paper); }
+.rulebook nav [aria-current] { color: var(--lime); background: var(--tint); box-shadow: inset 3px 0 var(--lime); }
+.rulebook nav select { display: none; }
+.rule-text {
+  position: relative;
+  padding-inline: clamp(22px, 4vw, 46px);
+  line-height: 1.65;
+}
+.rule-text section { padding-block: 26px; }
+.rule-text section:focus { outline: none; }
+.rule-text section + section { border-top: 1px solid var(--line); }
+.rule-text h3 { font-size: 21px; line-height: 1.3; }
+.rule-text p, .rule-text ol, .rule-text ul { margin: 12px 0 0; }
+.rule-text ol, .rule-text ul { padding-left: 1.4em; }
+.rule-text li::marker { color: var(--lime); font-weight: 700; }
+.rule-text .rule-note { padding: 13px 18px; border-radius: 10px; background: var(--tint); }
+.rule-text table { width: 100%; margin-top: 14px; border-spacing: 0; font-size: 0.94em; }
+.rule-text tr:first-child { background: var(--tint); }
+.rule-text th, .rule-text td { padding: 7px 4px; text-align: center; }
+.rule-text th { text-align: left; padding-left: 10px; }
+@media (max-width: 760px), (max-height: 580px) {
+  .rulebook[open] { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .rulebook .dialog-heading { padding: 10px 16px; }
+  .dialog-heading button { padding: 9px 11px; }
+  .dialog-heading button span, .rulebook nav button { display: none; }
+  .rulebook nav { border: none; padding: 8px 14px; }
+  .rulebook nav select { display: block; margin: 0; font-size: 16px; }
+  .rule-text { padding-inline: 16px; font-size: 15px; }
+  .rule-text section { padding-block: 19px; }
+  .rule-text h3 { font-size: 19px; }
+  .rule-text table { font-size: 13px; }
+}

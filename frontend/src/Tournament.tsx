@@ -6,6 +6,7 @@ import './tournament.css';
 
 export default function Tournament({ catalog }: { catalog: Catalog }) {
   const [count, setCount] = useState(2);
+  const [codes, setCodes] = useState(() => Array<string>(4).fill(Object.keys(catalog.bots)[0]));
   const [seeds, setSeeds] = useState(10);
   const [busy, setBusy] = useState(false);
   const [rows, setRows] = useState<Standing[]>([]);
@@ -17,16 +18,18 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
     const form = new FormData(event.currentTarget);
     const bots = seats.map(i => ({
       name: 'Бот ' + (i + 1),
-      class: String(form.get('bot' + i)),
+      class: codes[i],
       config: { reserve: Number(form.get('reserve' + i)) },
     }));
     setBusy(true);
     setRows([]);
     setError('');
     try {
-      setRows(await api('tournament', {
+      const ranking = await api('tournament', {
         bots, round_count: seeds * count, seed_start: Number(form.get('start')),
-      }));
+      });
+      const names = new Map(bots.map(bot => [bot.name, catalog.bots[bot.class]]));
+      setRows(ranking.map(row => ({ ...row, name: row.name + ' · ' + names.get(row.name) })));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -59,13 +62,22 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
             <h3 className="seat-top"><Token id={i}/> Бот {i + 1}</h3>
             <div className="config">
               <label>Стратегия
-                <select name={'bot' + i}>
+                <select name={'bot' + i} value={codes[i]} onChange={event => {
+                  const value = event.target.value;
+                  setCodes(codes.map((code, index) => index === i ? value : code));
+                }}>
                   {Object.entries(catalog.bots).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                 </select>
               </label>
-              <label>Резерв, $
-                <input name={'reserve' + i} type="number" defaultValue={100 * i} min="0" required />
-              </label>
+              {codes[i] === 'smart' || codes[i] === 'random' ? (
+                <label>Резерв
+                  <input value={codes[i] === 'smart' ? 'Авто' : 'Нет'} disabled />
+                </label>
+              ) : (
+                <label>Резерв, $
+                  <input name={'reserve' + i} type="number" defaultValue={100 * i} min="0" required />
+                </label>
+              )}
             </div>
           </article>)}
         </div>

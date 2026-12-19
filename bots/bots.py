@@ -3,6 +3,10 @@ from dataclasses import dataclass
 
 from bots.base import Bot
 from bots.simple_bot import SimpleBot
+from bots.trading_bot import TradingBot
+from bots.build_bot import BuildBot
+from bots.smart_bot import SmartBot
+from bots.random_bot import RandomBot
 
 BOTS = {}
 
@@ -11,7 +15,11 @@ def register_bot(code, name, bot_class):
     BOTS[code] = {"name": name, "bot_class": bot_class}
 
 
-register_bot("simple", "Стратегический ИИ", SimpleBot)
+register_bot("simple", "Простой бот", SimpleBot)
+register_bot("trading", "Торгующий бот", TradingBot)
+register_bot("build", "Строящий бот", BuildBot)
+register_bot("smart", "Умный бот", SmartBot)
+register_bot("random", "Случайный бот", RandomBot)
 
 
 @dataclass

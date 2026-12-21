@@ -93,6 +93,24 @@ class TournamentTests(unittest.TestCase):
         self.assertEqual([g.bots[0].name for g in games], ["A", "B", "A", "B"])
         self.assertEqual(standings(games), handle_api("/api/tournament", config))
 
+    def test_parallel_tournament_matches_sequential(self):
+        config = {"round_count": 6, "seed_start": 42, "bots": [
+            {"class": "simple", "name": "A"},
+            {"class": "simple", "name": "B", "config": {"reserve": 200}},
+        ]}
+        expected = list(run_tournament(config))
+        self.assertEqual(list(run_tournament({**config, "workers": 3})), expected)
+        self.assertEqual(handle_api("/api/tournament", {**config, "workers": 2}),
+                         standings(expected))
+
+    def test_bad_worker_count(self):
+        config = {"round_count": 2, "seed_start": 0, "workers": 0, "bots": [
+            {"class": "simple", "name": "A"},
+            {"class": "simple", "name": "B"},
+        ]}
+        with self.assertRaisesRegex(ValueError, "потоков"):
+            list(run_tournament(config))
+
 
 class WebTests(unittest.TestCase):
     def setUp(self):

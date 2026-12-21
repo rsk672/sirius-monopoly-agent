@@ -1,7 +1,9 @@
 """Турнир без браузера. Пример: python3 tournament.py tournament.toml."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import csv
 from dataclasses import asdict, dataclass, fields
+import threading
 import tomllib
 
 from bots.bots import BotConfig, bot_step
@@ -77,12 +79,39 @@ def run_tournament(config):
     if type(start) is not int or start < 0 or start + (count - 1) // len(bots) > UINT32:
         raise ValueError("Проверьте диапазон seed.")
 
-    logger = print if config.get("log_round_events") else None
-    for game_id in range(count):
-        # Один seed на полный круг рассадок. Имя остаётся у бота при смене места.
-        offset, shift = divmod(game_id, len(bots))
-        seats = bots[shift:] + bots[:shift]
-        yield play_game(seats, start + offset, game_id, logger)
+    workers = config.get("workers", 1)
+    if type(workers) is not int or workers < 1:
+        raise ValueError("Укажите положительное число потоков.")
+    log_lock = threading.Lock()
+
+    def logger(*args, **kwargs):
+        with log_lock:
+            print(*args, **kwargs)
+
+    if not config.get("log_round_events"):
+        logger = None
+
+    def schedule():
+        for game_id in range(count):
+            # Один seed на полный круг рассадок. Имя остаётся у бота при смене места.
+            offset, shift = divmod(game_id, len(bots))
+            seats = bots[shift:] + bots[:shift]
+            yield game_id, seats, start + offset
+
+    if workers == 1:
+        for game_id, seats, seed in schedule():
+            yield play_game(seats, seed, game_id, logger)
+        return
+
+    with ThreadPoolExecutor(max_workers=min(workers, count)) as pool:
+        futures = [pool.submit(play_game, seats, seed, game_id, logger)
+                   for game_id, seats, seed in schedule()]
+        try:
+            for future in futures:
+                yield future.result()
+        finally:
+            for future in futures:
+                future.cancel()
 
 
 def standings(games):
@@ -103,13 +132,28 @@ def standings(games):
     return sorted(totals.values(), key=lambda row: (-row["win_rate"], row["avg_place"]))
 
 
+def format_table(headers, rows, tab=8):
+    """Выравнивает колонки по табуляциям шириной tab пробелов."""
+    table = [list(map(str, headers))] + [list(map(str, row)) for row in rows]
+    widths = [max(len(row[i]) for row in table) for i in range(len(headers))]
+    widths = [((width + tab - 1) // tab) * tab for width in widths]
+    lines = []
+    for row in table:
+        cells = [cell.ljust(widths[i]) for i, cell in enumerate(row[:-1])]
+        lines.append("".join(cells) + row[-1])
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Сыграть турнир ботов.")
     parser.add_argument("file", nargs="?", default="tournament.toml")
     parser.add_argument("--csv", help="Сохранить одну строку на игрока в каждой партии")
+    parser.add_argument("--workers", type=int, help="Число потоков для партий (по умолчанию из TOML)")
     args = parser.parse_args()
     with open(args.file, "rb") as file:
         config = tomllib.load(file)["config"]
+    if args.workers is not None:
+        config["workers"] = args.workers
 
     games = list(run_tournament(config))
     if args.csv:
@@ -124,10 +168,10 @@ def main():
     if config.get("verbose_log"):
         for game in games:
             print(game)
-    print("Бот\tПартий\tПобед\tНичьих\tБанкротств\tДоля побед\tСреднее место")
-    for row in standings(games):
-        print(row["name"], row["games"], row["wins"], row["draws"], row["bankruptcies"],
-              f'{row["win_rate"]:.1%}', f'{row["avg_place"]:.2f}', sep="\t")
+    headers = ["Бот", "Партий", "Побед", "Ничьих", "Банкротств", "Доля побед", "Среднее место"]
+    rows = [[row["name"], row["games"], row["wins"], row["draws"], row["bankruptcies"],
+             f'{row["win_rate"]:.1%}', f'{row["avg_place"]:.2f}'] for row in standings(games)]
+    print(format_table(headers, rows))
 
 
 if __name__ == "__main__":

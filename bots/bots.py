@@ -7,6 +7,7 @@ from bots.trading_bot import TradingBot
 from bots.build_bot import BuildBot
 from bots.smart_bot import SmartBot
 from bots.random_bot import RandomBot
+from bots.analyzing_bot import AnalyzingBot
 
 BOTS = {}
 
@@ -20,6 +21,7 @@ register_bot("trading", "Торгующий бот", TradingBot)
 register_bot("build", "Строящий бот", BuildBot)
 register_bot("smart", "Умный бот", SmartBot)
 register_bot("random", "Случайный бот", RandomBot)
+register_bot("analyzing", "Мудрый бот", AnalyzingBot)
 
 
 @dataclass

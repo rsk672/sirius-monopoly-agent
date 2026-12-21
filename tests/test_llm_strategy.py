@@ -5,8 +5,10 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from bots.bots import BotConfig, bot_step, prepare_bots
+from bots.llm.agent import BASE_PROMPT
 from engine import BOARD, Game, Player
 
 
@@ -30,6 +32,7 @@ class StrategyTests(unittest.TestCase):
     def view(self):
         payload = json.loads(self.http.call_args.args[0].data)
         self.assertNotIn("tools", payload)
+        self.assertTrue(payload["messages"][0]["content"].startswith(BASE_PROMPT))
         content = payload["messages"][1]["content"]
         for hidden in ("HiddenName", "test-key", "seed", "rng", "strategy"):
             self.assertNotIn(hidden, content)
@@ -100,17 +103,44 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(bot_step(self.game), {"type": "counter", "price": 80})
         self.assertEqual(self.view()["options"]["2"]["price_range"], [46, 90 - BOARD[1].interest])
 
-    def test_groq_trade_has_integer_fields_and_zero_does_not_reach_engine(self):
+    def test_groq_reject_ignores_zero_price(self):
         os.environ.update(OPENROUTER_MODEL="openai/gpt-oss-20b", OPENROUTER_PROVIDER="groq")
         self.game.owners[1] = self.bot.id
         self.assertTrue(self.game.apply({"type": "offer", "lot": 1, "price": 70}))
         self.http.return_value = response(choice=1, price=0)
         self.assertEqual(bot_step(self.game), {"type": "reject"})
         payload = json.loads(self.http.call_args.args[0].data)
-        schema = payload["response_format"]["json_schema"]["schema"]
-        self.assertEqual(schema["required"], ["choice", "price"])
-        self.assertEqual(schema["properties"], {"choice": {"type": "integer"}, "price": {"type": "integer"}})
+        self.assertNotIn("response_format", payload)
+        self.assertIn("price_range", payload["messages"][0]["content"])
         self.assertEqual(self.strategy.failed_requests, 0)
+        self.http.assert_called_once()
+
+    def test_groq_build_in_trade_menu_ignores_spurious_price(self):
+        os.environ.update(OPENROUTER_MODEL="openai/gpt-oss-20b", OPENROUTER_PROVIDER="Groq")
+        game = self.game
+        game.active, game.round = self.bot.id, 15
+        game.owners[1] = game.owners[3] = game.owners[11] = self.bot.id
+        game.owners[13] = self.human.id
+        self.http.return_value = response(choice=1, price=999)
+        cash = self.bot.cash
+        self.assertEqual(bot_step(game), {"type": "build", "lot": 1})
+        self.assertEqual(self.bot.cash, cash - BOARD[1].build)
+        self.assertTrue(any("price_range" in item for item in self.view()["options"].values()))
+        payload = json.loads(self.http.call_args.args[0].data)
+        self.assertNotIn("response_format", payload)
+        self.assertIn("price_range", payload["messages"][0]["content"])
+        self.assertEqual(self.strategy.failed_requests, 0)
+        self.assertEqual(self.strategy.fallback_count, 0)
+        self.http.assert_called_once()
+
+    def test_counter_still_requires_price(self):
+        self.game.owners[1] = self.bot.id
+        self.assertTrue(self.game.apply({"type": "offer", "lot": 1, "price": 70}))
+        self.http.return_value = response(choice=2)
+        with self.assertLogs("monopoly.llm", "ERROR"):
+            self.assertEqual(bot_step(self.game), {"type": "counter", "price": 90})
+        self.assertIn("Нужна целая цена", self.strategy.last_diagnostic["error"])
+        self.assertEqual(self.strategy.failed_requests, 1)
         self.http.assert_called_once()
 
     def test_fractional_price_does_not_change_the_deal(self):
@@ -151,17 +181,46 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(bot_step(game), {"type": "build", "lot": 3})
         self.http.assert_called_once()
 
-    def test_mortgage_choice_and_forced_liquidation(self):
+    def start_groq_debt(self):
+        os.environ.update(OPENROUTER_MODEL="openai/gpt-oss-20b", OPENROUTER_PROVIDER="groq")
         game = self.game
-        game.active = self.bot.id
+        game.active, game.round = self.bot.id, 30
         self.bot.cash = 0
         game.owners[1] = game.owners[3] = self.bot.id
         game._pay(self.bot, 50, reason="tax")
         game._advance()
+
+    def test_groq_mortgage_choice_and_forced_liquidation(self):
+        self.start_groq_debt()
         self.http.return_value = response(choice=1)
-        self.assertEqual(bot_step(game), {"type": "mortgage", "lot": 3})
-        self.assertEqual(self.view()["shortfall"], 50)
-        self.assertEqual(bot_step(game), {"type": "mortgage", "lot": 1})
+        self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 3})
+        view = self.view()
+        self.assertEqual(view["shortfall"], 50)
+        self.assertEqual(view["options"]["1"]["set_size"], 2)
+        payload = json.loads(self.http.call_args.args[0].data)
+        self.assertNotIn("response_format", payload)
+        prompt = payload["messages"][0]["content"]
+        self.assertIn("lost_rent", prompt)
+        self.assertIn("proceeds", prompt)
+        self.assertNotIn("price_range", prompt)
+        self.assertEqual(self.strategy.failed_requests, 0)
+        self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 1})
+        self.http.assert_called_once()
+
+    def test_groq_parsing_error_is_explained_and_uses_local_bot_once(self):
+        self.start_groq_debt()
+        raw = {"error": {"message": "Parsing failed. The model generated output that could not be parsed.",
+                         "failed_generation": "PRIVATE_MODEL_OUTPUT"}}
+        problem = {"message": "Provider returned error", "metadata": {"raw": json.dumps(raw)}}
+        body = io.BytesIO(json.dumps({"error": problem}).encode())
+        self.http.side_effect = HTTPError("https://example.test", 400, "Bad Request", {}, body)
+        with self.assertLogs("monopoly.llm", "ERROR") as logs:
+            self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 1})
+        self.assertIn("HTTP 400", self.strategy.last_diagnostic["error"])
+        self.assertIn("разобрать ответ модели", self.strategy.last_diagnostic["error"])
+        self.assertNotIn("PRIVATE_MODEL_OUTPUT", str(logs.output))
+        self.assertEqual(self.strategy.failed_requests, 1)
+        self.assertEqual(self.strategy.fallback_count, 1)
         self.http.assert_called_once()
 
     def test_mortgaged_trade_and_redemption(self):

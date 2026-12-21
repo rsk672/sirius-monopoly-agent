@@ -10,7 +10,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from bots.bots import BotConfig, bot_step
-from bots.llm.agent import decide
+from bots.llm.agent import BASE_PROMPT, decide
 from bots.llm.llm_bot import DEFAULT_RESERVE, observe
 from bots.llm.tools import rent_risk
 from engine import BOARD, START_CASH, Game, Player
@@ -180,6 +180,7 @@ class LLMBotTests(unittest.TestCase):
             self.assertEqual(payload["reasoning"], {"effort": "low", "exclude": True})
             self.assertEqual(payload["max_tokens"], 2048)
             self.assertIn("JSON", payload["messages"][0]["content"])
+            self.assertTrue(payload["messages"][0]["content"].startswith(BASE_PROMPT))
             self.assertNotIn("response_format", payload)
         followup = json.loads(self.http.call_args.args[0].data)
         self.assertEqual(followup["messages"][-2]["reasoning_details"], details)
@@ -218,13 +219,12 @@ class LLMBotTests(unittest.TestCase):
             self.assertEqual(payload["provider"]["only"], ["groq"])
             self.assertEqual(payload["reasoning"], {"effort": "low", "exclude": True})
             self.assertEqual(payload["max_tokens"], 2048)
-            self.assertIn("JSON", payload["messages"][0]["content"])
-            self.assertEqual(payload["response_format"]["type"], "json_schema")
-            contract = payload["response_format"]["json_schema"]
-            self.assertTrue(contract["strict"])
-            self.assertEqual(contract["schema"]["properties"], {field: {"type": "integer"}})
-            self.assertEqual(contract["schema"]["required"], [field])
-            self.assertFalse(contract["schema"]["additionalProperties"])
+            self.assertNotIn("response_format", payload)
+            prompt = payload["messages"][0]["content"]
+            self.assertTrue(prompt.startswith(BASE_PROMPT))
+            self.assertIn("JSON", prompt)
+            self.assertIn("integer", prompt)
+            self.assertIn(f'"{field}"', prompt)
             self.assertNotIn("tools", payload)
 
     def test_groq_nested_400_is_actionable_without_exposing_provider_payload(self):
@@ -441,7 +441,7 @@ class LLMBotTests(unittest.TestCase):
             payload = json.loads(self.http.call_args.args[0].data)
             self.assertEqual(payload["max_tokens"], limit)
             self.assertEqual(payload["reasoning"], {"effort": "low", "exclude": True})
-            self.assertEqual(payload["response_format"]["json_schema"]["schema"]["required"], ["choice"])
+            self.assertNotIn("response_format", payload)
         self.env_file.write_text("OPENROUTER_MAX_TOKENS=-1\n")
         with self.assertLogs("monopoly.llm", "ERROR") as events:
             self.assertIsNone(decide(observe(self.game)))

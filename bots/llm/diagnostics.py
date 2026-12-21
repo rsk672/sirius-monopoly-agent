@@ -77,6 +77,8 @@ def _bad_request(error):
         hint = "Провайдер требует явно указать JSON в сообщениях."
     elif "json_validate_failed" in reason or "failed to generate json" in reason:
         hint = "Провайдер не смог получить от модели корректный JSON."
+    elif "parsing failed" in reason or "generated output that could not be parsed" in reason:
+        hint = "Провайдер не смог разобрать ответ модели. Команда не получена."
     elif "reasoning" in reason:
         hint = "Провайдер отклонил параметры reasoning. Проверь OPENROUTER_REASONING."
     elif "response_format" in reason:

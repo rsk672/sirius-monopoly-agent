@@ -24,22 +24,40 @@ DEFAULTS = {
     "OPENROUTER_MAX_TOKENS": "",
     "OPENROUTER_MAX_REQUESTS": "3",
 }
-JSON_INSTRUCTION = """Return one compact JSON object. Every value must be an unquoted non-negative integer.
-Use digits only, no decimals, fractions, exponents, calculations or text."""
-PROMPT = """Monopoly. Complete sets, block rivals, avoid insolvency.
-bad_rolls = unaffordable street rents after buying, out of 36 rolls.
+
+# Общая стратегия «Мудрого бота» (AnalyzingBot). Для экономии токенов
+# добавляем к ней только правила текущей фазы.
+BASE_PROMPT = """Play Monopoly like AnalyzingBot. Buy aggressively while solvent. Complete your districts
+and block rivals from finishing theirs. Keep a cash buffer for rent and taxes."""
+JSON_INSTRUCTION = """Return only one compact JSON object. Every value must be an unquoted non-negative integer.
+Use digits only, no decimals, fractions, exponents, calculations or explanations."""
+PURCHASE_PROMPT = """Prefer buying when cash_after covers reserve. Weigh set completion and blocking
+against bad_rolls (unaffordable street rents after buying, out of 36 rolls).
 Reply {"choice":0} to buy or {"choice":1} to auction."""
-RESERVE_PROMPT = """Monopoly. Pick the base cash reserve to keep after purchases for this game.
-Balance early expansion against taxes and rent. Use only the key "reserve",
-with an integer value from 0 to starting_cash.
-On review, adjust the current reserve using cash, assets and rival rent risk."""
-AUCTION_PROMPT = """Monopoly. Set one bidding ceiling for this auction. Consider set completion,
-blocking rivals and keeping a cash reserve. Use only the key "max_bid" with an integer from 0 to cash.
-Zero means pass."""
-CHOICE_PROMPT = """Monopoly. Choose one numbered option. Complete sets, block rivals, keep cash for rent.
-offer means buy from another player; sell means sell to buyer. In reply, trade.buyer pays the seller.
-In debt raise the shortfall with minimal lost rent. Before rolling, invest or trade if worthwhile.
-Set "choice" to the integer option number, not the lot id."""
+RESERVE_PROMPT = """Pick a modest base reserve so you can still expand. On review, use a quarter of
+the highest rival max_rent, bounded to 50-150, as a guide. Adjust for cash and assets.
+Use only the key "reserve" with a value from 0 to starting_cash."""
+AUCTION_PROMPT = """Set one ceiling for this auction. The bot bids in steps of 1.
+Use value + 10 as a guide, up to 150% of value + 20 to complete or block a district.
+In set_owners, -1 means unowned. Use only the key "max_bid" with a value from 0 to cash. Zero means pass."""
+PHASE_PROMPTS = {
+    "roll": """First offer to buy the last missing lot near its value if you can keep reserve.
+Then redeem to unlock a district, build for the largest rent gain per cost (aim for three houses),
+then redeem other lots or roll. Avoid selling a rival their last missing lot.
+In set_owners, -1 means unowned.""",
+    "reply": """The buyer pays the seller. When selling, refuse to complete a rival's district.
+Seek at least 150% of value, or 200% if you own other lots there. When buying,
+pay up to 140% to complete a district only if reserve remains after price and interest.""",
+    "debt": """Raise the shortfall one action at a time. Minimize lost_rent per dollar of proceeds.
+Mortgage isolated lots first. Protect full sets (mine_in_set equals set_size).
+Prefer mortgages over selling buildings. Sell a whole group last.""",
+    "transfer": """Redeem if cash after cost covers reserve plus 50, or just reserve for a complete
+district. Otherwise keep the mortgage.""",
+}
+CHOICE_PROMPT = """Choose one available option. Use its number as "choice", e.g. {"choice":0} for option 0.
+Do not return the lot id or other option details."""
+PRICE_PROMPT = """If the selected option has price_range, also include "price" within that inclusive range.
+Otherwise omit "price"."""
 
 
 def _settings() -> dict[str, str]:
@@ -58,20 +76,7 @@ def _settings() -> dict[str, str]:
     return {name: os.getenv(name, "").strip() or value for name, value in settings.items()}
 
 
-def _integer_format(fields):
-    """Groq требует, чтобы в строгой схеме все перечисленные поля были обязательными."""
-    schema = {
-        "type": "object",
-        "properties": {field: {"type": "integer"} for field in fields},
-        "required": list(fields),
-        "additionalProperties": False,
-    }
-    return {"type": "json_schema", "json_schema": {
-        "name": "game_decision", "strict": True, "schema": schema,
-    }}
-
-
-def _chat(messages, settings, use_tools, timeout, report, fields):
+def _chat(messages, settings, use_tools, timeout, report):
     provider = settings["OPENROUTER_PROVIDER"]
     model = settings["OPENROUTER_MODEL"]
     groq_oss = provider.lower() == "groq" and model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
@@ -83,10 +88,9 @@ def _chat(messages, settings, use_tools, timeout, report, fields):
         raise ModelError("OPENROUTER_MAX_TOKENS должен быть целым числом от 1 до 999999.")
     max_tokens = int(raw) if raw else (2048 if reasoning else 128)
     payload = {"model": model, "messages": messages, "max_tokens": max_tokens}
-    # Строгая схема Groq несовместима с вызовом инструментов.
-    if groq_oss and not use_tools:
-        payload["response_format"] = _integer_format(fields)
-    elif not groq_oss:
+    # Groq иногда отклоняет уже сгенерированный ответ GPT-OSS с HTTP 400
+    # (Parsing failed). Задаём формат в промпте и проверяем JSON локально.
+    if not groq_oss:
         payload["response_format"] = {"type": "json_object"}
     if reasoning:
         payload["reasoning"] = {"effort": "low", "exclude": True}
@@ -193,7 +197,7 @@ def _json_reply(message):
         raise ModelError(f"Ответ модели не является JSON (строка {error.lineno}, столбец {error.colno}).") from error
     if not isinstance(reply, dict):
         raise ModelError("Модель должна вернуть один объект JSON.")
-    # Проверяем и ответы без строгой схемы. Не округляем цену или номер действия.
+    # Проверяем ответы всех провайдеров. Не округляем цену или номер действия.
     if any(type(value) is not int or value < 0 for value in reply.values()):
         raise ModelError("Каждое значение должно быть целым числом от нуля без кавычек и дробной части.")
     return reply
@@ -220,7 +224,7 @@ def decide(view: dict, use_tools: bool = False, *, report=None, requests_used=0)
     context = f"раунд {report['round']} · игрок {report['player']} · клетка {report['lot']}"
     options = {i: {"type": kind} for i, kind in enumerate(("buy", "auction")) if kind in view["choices"]}
     return _ask(purchase_summary(view, use_tools), context, report, requests_used,
-                prompt=PROMPT, validate=lambda reply: _choice(reply, options),
+                prompt=PURCHASE_PROMPT, validate=lambda reply: _choice(reply, options),
                 tool_view=view if use_tools else None)
 
 
@@ -231,7 +235,7 @@ def choose_reserve(opening: dict, *, report, requests_used=0) -> int | None:
     if "round" in opening:
         context = f"раунд {opening['round']} · игрок {opening['seat']} · пересмотр резерва"
     return _ask(opening, context, report, requests_used, prompt=RESERVE_PROMPT,
-                fields=("reserve",), validate=lambda reply: _reserve(reply, opening["starting_cash"]))
+                validate=lambda reply: _reserve(reply, opening["starting_cash"]))
 
 
 def _bid(reply, cash):
@@ -248,19 +252,18 @@ def _choice(reply, options):
     index = reply.get("choice") if isinstance(reply, dict) else None
     if type(index) is not int or index not in options:
         raise ModelError("Модель выбрала недоступный вариант действия.")
+    if reply.keys() - {"choice", "price"}:
+        raise ModelError("В ответе на выбор действия есть посторонние поля.")
     option = options[index]
     action = {key: option[key] for key in ("type", "lot", "buyer") if key in option}
+    # Цена управляет только сделкой. Лишнее целое price (например, стоимость
+    # постройки) не меняет выбранный ход и не передаётся в движок.
     if "price_range" in option:
         low, high = option["price_range"]
         price = reply.get("price")
-        if reply.keys() != {"choice", "price"} or type(price) is not int or not low <= price <= high:
+        if type(price) is not int or not low <= price <= high:
             raise ModelError(f"Нужна целая цена сделки от {low} до {high}.")
         action["price"] = price
-    elif reply.keys() != {"choice"}:
-        # В смешанном списке обязательное поле price равно нулю для ходов без цены.
-        priced = any("price_range" in item for item in options.values())
-        if not priced or reply.keys() != {"choice", "price"} or reply["price"] != 0:
-            raise ModelError("Для этого варианта цена не предусмотрена.")
     return action
 
 
@@ -274,19 +277,17 @@ def choose_strategy(view, *, report, requests_used):
     if phase == "auction":
         report["lot"] = view["lot"]
         return _ask(view, f"{context} · клетка {view['lot']}", report, requests_used,
-                    prompt=AUCTION_PROMPT, fields=("max_bid",), validate=lambda reply: _bid(reply, view["cash"]))
+                    prompt=AUCTION_PROMPT, validate=lambda reply: _bid(reply, view["cash"]))
     if phase in ("reply", "transfer"):
         report["lot"] = view["trade"]["lot"]
-    fields = ("choice",)
-    prompt = CHOICE_PROMPT
+    prompt = f"{PHASE_PROMPTS[phase]}\n{CHOICE_PROMPT}"
     if any("price_range" in option for option in view["options"].values()):
-        fields = ("choice", "price")
-        prompt += ' Include "price" within the chosen price_range, or 0 if the option has no price_range.'
-    return _ask(view, context, report, requests_used, prompt=prompt, fields=fields,
+        prompt += f"\n{PRICE_PROMPT}"
+    return _ask(view, context, report, requests_used, prompt=prompt,
                 validate=lambda reply: _choice(reply, view["options"]))
 
 
-def _ask(summary, context, report, requests_used, *, prompt, validate, fields=("choice",), tool_view=None):
+def _ask(summary, context, report, requests_used, *, prompt, validate, tool_view=None):
     settings = _settings()
     report.pop("token_limit", None)
     key = settings["OPENROUTER_API_KEY"]
@@ -312,7 +313,7 @@ def _ask(summary, context, report, requests_used, *, prompt, validate, fields=("
         if tool_view is not None and not use_tools:
             summary = purchase_summary(tool_view)
         messages = [
-            {"role": "system", "content": f"{prompt}\n{JSON_INSTRUCTION}"},
+            {"role": "system", "content": f"{BASE_PROMPT}\n{prompt}\n{JSON_INSTRUCTION}"},
             {"role": "user", "content": json.dumps(summary, separators=(",", ":"))},
         ]
         raw = settings["OPENROUTER_TIMEOUT"]
@@ -322,7 +323,7 @@ def _ask(summary, context, report, requests_used, *, prompt, validate, fields=("
         report["step"] = "запрос 1"
         log.info("%s · OpenRouter · %s / %s · ключ из %s · тайм-аут %d с",
                  context, report["model"], report["provider"], source, timeout)
-        message = _chat(messages, settings, use_tools, timeout, report, fields)
+        message = _chat(messages, settings, use_tools, timeout, report)
         if message.get("tool_calls"):
             report["step"] = "вызов инструмента"
             tool_id = _tool_id(message["tool_calls"], use_tools)
@@ -332,7 +333,7 @@ def _ask(summary, context, report, requests_used, *, prompt, validate, fields=("
                              "content": json.dumps(rent_risk(tool_view))})
             report["step"] = "запрос 2 после rent_risk"
             log.info("%s · %s", context, report["step"])
-            message = _chat(messages, settings, use_tools, timeout, report, fields)
+            message = _chat(messages, settings, use_tools, timeout, report)
             if message.get("tool_calls"):
                 raise ModelError("Модель повторно запросила инструмент вместо решения.")
 

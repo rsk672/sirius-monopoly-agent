@@ -88,8 +88,10 @@ def response_options(game):
             elif kind == "sell_building":
                 level = game.levels[lot]
                 rent -= tile.rents[level - 1] if level > 1 else 2 * tile.base
+            group = _set(lot)
             options.append({"type": kind, "lot": lot, "proceeds": amount, "lost_rent": rent,
-                            "mine_in_set": sum(game.owners[i] == game.actor.id for i in _set(lot))})
+                            "mine_in_set": sum(game.owners[i] == game.actor.id for i in group),
+                            "set_size": len(group)})
     return options
 
 

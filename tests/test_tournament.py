@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -6,7 +8,8 @@ from bots.bots import BotConfig, bot_step
 from bots.simple_bot import SimpleBot
 from engine import Game, Player
 from play import handle_api, sessions
-from tournament import play_game, results, run_tournament, standings
+from tournament import (load_games, play_game, play_tournament, resolve_paths, results,
+                        run_tournament, save_tournament, standings)
 
 
 class TournamentTests(unittest.TestCase):
@@ -110,6 +113,50 @@ class TournamentTests(unittest.TestCase):
         ]}
         with self.assertRaisesRegex(ValueError, "потоков"):
             list(run_tournament(config))
+
+    def test_tournament_folder_and_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "a"
+            folder.mkdir()
+            (folder / "tournament.toml").write_text(
+                'round_count = 4\nseed_start = 42\n'
+                '[[bots]]\nname = "A"\nclass = "simple"\n'
+                '[[bots]]\nname = "B"\nclass = "simple"\n'
+                'config = { reserve = 200 }\n', encoding="utf-8")
+            config_path, out_dir = resolve_paths(str(folder))
+            self.assertEqual((config_path, out_dir), (folder / "tournament.toml", folder))
+            self.assertEqual(resolve_paths(str(folder / "tournament.toml")), (folder / "tournament.toml", folder))
+
+            config = {"round_count": 2, "seed_start": 42, "bots": [
+                {"class": "simple", "name": "A"},
+                {"class": "simple", "name": "B", "config": {"reserve": 200}},
+            ]}
+            partial = play_tournament(config, folder)
+            self.assertTrue((folder / "players.csv").exists())
+            self.assertTrue((folder / "games.csv").exists())
+            self.assertTrue((folder / "standings.csv").exists())
+            self.assertEqual(load_games(folder), partial)
+
+            full_config = {**config, "round_count": 4}
+            expected = list(run_tournament(full_config))
+            resumed = play_tournament(full_config, folder, resume=True, target=str(folder))
+            self.assertEqual(resumed, expected)
+            self.assertEqual(load_games(folder), expected)
+            self.assertEqual([g.game_id for g in resumed], [0, 1, 2, 3])
+            self.assertEqual(len((folder / "games.csv").read_text(encoding="utf-8").splitlines()), 5)
+
+    def test_resume_parallel_matches_sequential(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            config = {"round_count": 6, "seed_start": 7, "workers": 3, "bots": [
+                {"class": "simple", "name": "A"},
+                {"class": "simple", "name": "B", "config": {"reserve": 200}},
+            ]}
+            expected = list(run_tournament(config))
+            first = play_tournament({**config, "round_count": 2, "workers": 1}, folder)
+            self.assertEqual(len(first), 2)
+            self.assertEqual(play_tournament(config, folder, resume=True), expected)
+            self.assertEqual(load_games(folder), expected)
 
 
 class WebTests(unittest.TestCase):

@@ -8,19 +8,22 @@ const descriptions: Record<string,string> = {
   trading: 'Предлагает сделки, чтобы собрать район, и отвечает на предложения соперников.',
   smart: 'Сам рассчитывает резерв, строит дома и делает встречные предложения.',
   random: 'Выбирает случайное действие без учёта резерва.',
+  llm: 'Все еще в разработке.',
 };
 
 export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy:boolean; onStart:(options:Requests['new'])=>void}) {
   const [count,setCount] = useState(1);
   const [bots,setBots] = useState(() => Array<string>(3).fill(Object.keys(catalog.bots)[0]));
+  const selectedBots = bots.slice(0, count);
+  const showReserve = selectedBots.some(code => !['llm', 'smart', 'random'].includes(code));
   function start(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const seed = form.get('seed');
     onStart({
-      bots: bots.slice(0, count),
+      bots: selectedBots,
       seed: seed === '' ? (Date.now() >>> 0) : Number(seed),
-      bot_params: { reserve: Number(form.get('reserve')) },
+      bot_params: showReserve ? { reserve: Number(form.get('reserve')) } : {},
     });
   }
 
@@ -46,7 +49,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
             <select name="opponents" value={count} onChange={event=>setCount(Number(event.target.value))}><option value="1">1 бот</option><option value="2">2 бота</option><option value="3">3 бота</option></select>
           </label>
         </article>
-        {bots.slice(0, count).map((code,i) =>
+        {selectedBots.map((code,i) =>
           <article key={i} className={'seat-card tone-'+(i+1)}>
             <label className="seat-top" htmlFor={'bot-'+i}><Token id={i+1} /> Соперник {i+1}</label>
             <select className="pick" name="bot" id={'bot-'+i} value={code}
@@ -67,9 +70,11 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
           <label>Начальное число (seed)
             <input name="seed" type="number" min="0" max="4294967295" placeholder="Авто по времени" />
           </label>
-          <label>Резерв для простого, строящего и торгующего ботов, $
-            <input name="reserve" type="number" min="0" step="1" defaultValue="0" required />
-          </label>
+          {showReserve && (
+            <label>Резерв для ботов с ручной настройкой, $
+              <input name="reserve" type="number" min="0" step="1" defaultValue="0" required />
+            </label>
+          )}
         </div>
         <button className="primary" disabled={busy}>Начать партию →</button>
       </div>

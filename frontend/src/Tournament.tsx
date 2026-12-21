@@ -19,7 +19,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
     const bots = seats.map(i => ({
       name: 'Бот ' + (i + 1),
       class: codes[i],
-      config: { reserve: Number(form.get('reserve' + i)) },
+      config: codes[i] === 'llm' ? {} : { reserve: Number(form.get('reserve' + i)) },
     }));
     setBusy(true);
     setRows([]);
@@ -69,11 +69,12 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
                   {Object.entries(catalog.bots).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                 </select>
               </label>
-              {codes[i] === 'smart' || codes[i] === 'random' ? (
+              {(codes[i] === 'smart' || codes[i] === 'random') && (
                 <label>Резерв
                   <input value={codes[i] === 'smart' ? 'Авто' : 'Нет'} disabled />
                 </label>
-              ) : (
+              )}
+              {!['llm', 'smart', 'random'].includes(codes[i]) && (
                 <label>Резерв, $
                   <input name={'reserve' + i} type="number" defaultValue={100 * i} min="0" required />
                 </label>

@@ -10,6 +10,15 @@
 .tournament :is(th,td) { text-align: right; padding: 10px 6px; white-space: nowrap; }
 .tournament th:first-child { text-align: left; }
 .tournament tbody tr { border-top: 1px solid var(--line); }
+.llm-games { margin-top: 16px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.llm-games summary { cursor: pointer; font-weight: 700; padding: 14px 0; }
+.llm-games ol { list-style: none; padding: 0; margin: 0; max-height: 360px; overflow-y: auto; }
+.llm-games li { display: grid; grid-template-columns: 190px 1fr 120px; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.llm-games small { display: block; margin-top: 4px; }
+@media (max-width: 680px) {
+  .llm-games li { grid-template-columns: 1fr auto; gap: 8px; }
+  .llm-games li > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
+}
 @media (max-width: 600px) {
   .tournament-options { grid-template-columns: 1fr; }
   .tournament .config { grid-template-columns: 1fr; }

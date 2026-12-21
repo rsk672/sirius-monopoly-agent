@@ -22,6 +22,12 @@ export type Catalog = {
   bots: Record<string, string>;
 };
 
+export type LLMStats = {
+  requests: number;
+  errors: number;
+  result: string | null;
+};
+
 export type Player = {
   id: number;
   name: string;
@@ -31,6 +37,7 @@ export type Player = {
   jail: number;
   tokens: string[];
   last_roll?: number[];
+  llm?: LLMStats;
   out: boolean;
 };
 
@@ -67,7 +74,7 @@ export type Game = SessionRef & {
   trade: { from: number; to: number; lot: number; price: number; countered?: boolean } | null;
   winner_ids: number[];
   end_type: 'capital' | 'survival' | null;
-  events: { round: number; text: string; kind: string; id: number }[];
+  events: { seq: number; round: number; text: string; kind: string; id: number }[];
   view: {
     actor: number;
     actions: Action['type'][];
@@ -104,6 +111,9 @@ export type Standing = {
   bankruptcies: number;
   win_rate: number;
   avg_place: number;
+  llm_requests?: number;
+  llm_errors?: number;
+  llm_games?: (LLMStats & { game_id: number; seed: number; rounds: number; place: number })[];
 };
 
 export type TradeAction = 'sell' | 'build' | 'offer' | 'counter';

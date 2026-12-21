@@ -90,7 +90,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
     </form>
     {error && <p role="alert">{error}</p>}
     {rows.length > 0 && <div className="panel results" aria-live="polite">
-      <h2>Итоги турнира</h2>
+      <div className="row"><h2>Итоги турнира</h2><small>Завершено партий · {rows[0].games}</small></div>
       <table>
         <thead><tr>
           <th>Участник</th><th>Партий</th><th>Побед</th><th>Ничьих</th>
@@ -102,6 +102,17 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
           <td><b>{(row.win_rate * 100).toFixed(1)}%</b></td><td>{row.avg_place.toFixed(2)}</td>
         </tr>)}</tbody>
       </table>
+      {rows.map(row => row.llm_games && <details className="llm-games" key={row.name} open={row.games <= 4}>
+        <summary>{row.name} · запросов {row.llm_requests} · с ошибкой {row.llm_errors}</summary>
+        <ol>{row.llm_games.map(game => <li key={game.game_id}>
+          <div>
+            <b>Партия №{game.game_id + 1} · место {game.place}</b>
+            <small>Seed {game.seed} · раундов {game.rounds}</small>
+          </div>
+          <div>{game.result}</div>
+          <div>Запросов {game.requests}<small>С ошибкой {game.errors}</small></div>
+        </li>)}</ol>
+      </details>)}
     </div>}
   </section>;
 }

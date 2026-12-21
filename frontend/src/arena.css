@@ -53,7 +53,8 @@ aside{display:grid;gap:15px;min-width:0}
 .seatline.current{background:#30344f;border-color:#706490;border-radius:12px}
 .seatline .token{font-size:19px;flex-shrink:0}
 .seatline strong{margin-left:auto}
-.seatline small{display:block;font-size:13px}
+.seatline small{display:block;font-size:13px;line-height:1.4}
+.seatline .llm-count{margin-top:3px;font-variant-numeric:tabular-nums;color:var(--tone)}
 .tools{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:18px}
 .tools button{padding-inline:6px}
 .key{display:block;font-size:12px;margin-top:10px}

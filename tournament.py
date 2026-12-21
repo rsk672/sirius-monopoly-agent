@@ -4,8 +4,10 @@ import csv
 from dataclasses import asdict, dataclass, fields
 import tomllib
 
-from bots.bots import BotConfig, bot_step
+from bots.bots import BotConfig, bot_step, prepare_bots
 from engine import Game, UINT32
+from game_stats import announce_end, llm_stats, outcome
+from logs import EndLog
 
 
 @dataclass
@@ -18,6 +20,9 @@ class BotStats:
     capital: int
     action_count: int
     bankruptcy_reason: str | None
+    llm_requests: int | None = None
+    llm_errors: int | None = None
+    llm_result: str | None = None
 
 
 @dataclass
@@ -36,21 +41,29 @@ def results(game, game_id, actions):
     rows = []
     for p in game.players:
         if p.out:
-            outcome = "bankrupt"
             place = len(game.players) - eliminated.index(p.id)
         else:
             place = 1 + sum(not q.out and capital[q.id] > capital[p.id] for q in game.players)
-            outcome = "lower_capital"
-            if p.id in game.winner_ids:
-                outcome = "winner" if len(game.winner_ids) == 1 else "draw"
-        rows.append(BotStats(p.name, p.id, outcome, place, p.cash, capital[p.id],
-                             actions[p.id], game.bankruptcies.get(p.id)))
+        stats = llm_stats(game, p) or {}
+        rows.append(BotStats(p.name, p.id, outcome(game, p), place, p.cash, capital[p.id],
+                             actions[p.id], game.bankruptcies.get(p.id), stats.get("requests"),
+                             stats.get("errors"), stats.get("result")))
     return GameStats(game_id, game.seed, game.round, game.end_type, rows)
 
 
 def play_game(bots, seed, game_id=0, logger=None):
     players = [bot.create(i, seed) for i, bot in enumerate(bots)]
-    game = Game(players, seed, record=False, logger=logger)
+
+    def log_event(entry):
+        if isinstance(entry, EndLog):
+            announce_end(game, entry, game_id)
+            if logger is print:
+                return
+        if logger is not None:
+            logger(entry)
+
+    game = Game(players, seed, record=False, logger=log_event)
+    prepare_bots(game)
     actions = [0] * len(players)
     while game.phase != "end":
         seat = game.actor.id
@@ -96,6 +109,13 @@ def standings(games):
             row["draws"] += bot.outcome == "draw"
             row["bankruptcies"] += bot.outcome == "bankrupt"
             row["places"] += bot.place
+            if bot.llm_requests is not None:
+                row["llm_requests"] = row.get("llm_requests", 0) + bot.llm_requests
+                row["llm_errors"] = row.get("llm_errors", 0) + bot.llm_errors
+                row.setdefault("llm_games", []).append(dict(
+                    game_id=game.game_id, seed=game.seed, rounds=game.rounds, place=bot.place,
+                    requests=bot.llm_requests, errors=bot.llm_errors, result=bot.llm_result,
+                ))
 
     for row in totals.values():
         row["win_rate"] = row["wins"] / row["games"]
@@ -124,10 +144,11 @@ def main():
     if config.get("verbose_log"):
         for game in games:
             print(game)
-    print("Бот\tПартий\tПобед\tНичьих\tБанкротств\tДоля побед\tСреднее место")
+    print("Бот\tПартий\tПобед\tНичьих\tБанкротств\tДоля побед\tСреднее место\tЗапросов ИИ\tС ошибкой")
     for row in standings(games):
         print(row["name"], row["games"], row["wins"], row["draws"], row["bankruptcies"],
-              f'{row["win_rate"]:.1%}', f'{row["avg_place"]:.2f}', sep="\t")
+              f'{row["win_rate"]:.1%}', f'{row["avg_place"]:.2f}', row.get("llm_requests", "—"),
+              row.get("llm_errors", "—"), sep="\t")
 
 
 if __name__ == "__main__":

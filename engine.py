@@ -10,7 +10,7 @@ import tomllib
 
 from logs import (
     AuctionLog, AuctionPassLog, BankruptcyLog, BidLog, BuildLog, CardLog, CashLog,
-    CounterOfferLog, EndLog, GoToJailLog, JailExitLog, JailPaymentLog,
+    CounterOfferLog, EndLog, JailExitLog, JailPaymentLog,
     JailRollLog, Log, MortgageRentLog, MoveLog, OfferLog, PurchaseLog, RejectOfferLog,
     RentPaymentLog, RentRollLog, RepairLog, SellLog, StartCashLog,
     TaxPaymentLog, UnsoldLotLog,
@@ -159,6 +159,7 @@ class Game:
             raise ValueError("Seed должен быть целым числом от 0 до 4294967295.")
         self.players = players
         self.bankruptcies = {}  # id → причина, в порядке выбытия
+        self.bankruptcy_details = {}  # id → раунд и недостающая сумма
         self.doubles = 0
         self.seed = seed
         self.rng = random_streams(seed)
@@ -177,6 +178,7 @@ class Game:
         self.end_type = None
         self.record = record
         self.events = []
+        self.event_count = 0
         self.logger = logger
 
     def random(self, stream):
@@ -206,7 +208,8 @@ class Game:
         if self.record:
             # Снимок для интерфейса. В нём нет ссылок на живых игроков.
             player = getattr(entry, "player", None)
-            self.events.insert(0, dict(round=self.round, text=str(entry), kind=entry.category,
+            self.event_count += 1
+            self.events.insert(0, dict(seq=self.event_count, round=self.round, text=str(entry), kind=entry.category,
                                        id=player.id if player else self.active))
             del self.events[200:]
 
@@ -368,7 +371,7 @@ class Game:
         live = [p for p in self.players if not p.out]
         top = max(self.worth(p) for p in live)
         self.winner_ids = [p.id for p in live if self.worth(p) == top]
-        self.log(EndLog())
+        self.log(EndLog(reason, [self.players[i].name for i in self.winner_ids]))
 
     def _advance(self):
         # Карта может назначить несколько платежей разным игрокам.
@@ -427,16 +430,21 @@ class Game:
         if paid < amount:
             player.out = True
             self.bankruptcies[player.id] = reason
+            self.bankruptcy_details[player.id] = (self.round, amount - paid)
             player.tokens.clear()
             for i, owner in enumerate(self.owners):
                 if owner == player.id:
                     self.owners[i], self.levels[i], self.mortgaged[i] = -1, 0, False
-            self.log(BankruptcyLog(player))
+            self.log(BankruptcyLog(player, reason, amount - paid))
 
-    def _jail(self, player):
-        player.pos, player.jail, self.doubles = 10, 3, 0
-        self.last_move["to"] = 10
-        self.log(GoToJailLog(player))
+    def _relocate(self, player, target, reason):
+        start = player.pos
+        player.pos = self.last_move["to"] = target
+        self.log(MoveLog(player, start, target, BOARD[target], reason))
+
+    def _jail(self, player, reason="Отправление в тюрьму"):
+        player.jail, self.doubles = 3, 0
+        self._relocate(player, 10, reason)
 
     def _draw_card(self, player, deck, kind):
         held = any(kind in p.tokens for p in self.players)
@@ -446,7 +454,7 @@ class Game:
         self.last_card = {"kind": kind, **card}
         self.log(CardLog(player, kind, card))
         if card.get("jail"):
-            self._jail(player)
+            self._jail(player, f"{kind} · в тюрьму")
         elif card.get("token"):
             player.tokens.append(kind)
         elif "each" in card:
@@ -479,7 +487,7 @@ class Game:
             if target < player.pos and not card.get("back"):
                 player.cash += 200
                 self.log(StartCashLog(player, 200))
-            player.pos = self.last_move["to"] = target
+            self._relocate(player, target, f"Карточка «{kind}»")
             return self._land(player, card)
         self._advance()
 
@@ -505,7 +513,7 @@ class Game:
         else:
             self.doubles = self.doubles + 1 if first == second else 0
             if self.doubles == 3:
-                self._jail(player)
+                self._jail(player, f"{first} + {second} · третий дубль, в тюрьму")
                 return self._advance()
         self._move(player)
 
@@ -513,12 +521,10 @@ class Game:
         start = player.pos
         first, second = self.dice
         distance = sum(self.dice)
-        player.pos = (start + distance) % len(BOARD)
         if start + distance >= len(BOARD):
             player.cash += 200
             self.log(StartCashLog(player, 200))
-        self.last_move["to"] = player.pos
-        self.log(MoveLog(player, first, second, BOARD[player.pos]))
+        self._relocate(player, (start + distance) % len(BOARD), f"{first} + {second}")
         self._land(player)
 
     def _land(self, player, card=None):

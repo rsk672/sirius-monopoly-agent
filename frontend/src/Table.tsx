@@ -70,10 +70,11 @@ export default function Table(props:TableProps) {
         {game.players.map(p=><button key={p.id} disabled={busy}
           title={'Посмотреть имущество · '+p.name}
           onClick={()=>onModal({kind:'assets',owner:p.id})}
-          className={'seatline tone-'+p.id+(p.id===actor?' current':'')}>
+          className={'seatline tone-'+p.id+(p.id===actor && game.phase!=='end'?' current':'')}>
           <Token id={p.id}/>
           <span><b>{p.name}</b>
-            <small>{p.out?'Выбыл':(p.jail?'В тюрьме':catalog.board[p.pos].name)+' · '+game.owners.filter(id=>id===p.id).length+' влад.'}</small>
+            <small>{p.llm?.result ?? (p.out?'Выбыл':(p.jail?'В тюрьме':catalog.board[p.pos].name)+' · '+game.owners.filter(id=>id===p.id).length+' влад.')}</small>
+            {p.llm && <small className="llm-count">Запросов ИИ {p.llm.requests} · с ошибкой {p.llm.errors}</small>}
           </span>
           <strong>{money(p.cash)}</strong>
         </button>)}

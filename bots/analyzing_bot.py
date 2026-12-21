@@ -416,7 +416,7 @@ class AnalyzingBot:
         mort = game.mortgaged[lot]
         equity = nominal - (tile.mortgage if mort else 0)
         interest = tile.interest if mort else 0
-        limit = game.trade_limit(player, lot)
+        limit = game.trade_limit(game.players[deal["from"]], lot)
 
         def completes(owner_id):
             return bool(group) and all(game.owners[j] == owner_id

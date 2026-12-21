@@ -13,6 +13,18 @@ class Log:
 
 
 @dataclass
+class ReserveLog(Log):
+    category = "reserve"
+    player: Player
+    strategy: str
+    reserve: int
+    source: str
+
+    def __str__(self) -> str:
+        return f"{self.player.name} · {self.strategy} · базовый резерв {self.reserve} $ · {self.source}"
+
+
+@dataclass
 class CashLog(Log):
     category = "cash"
     player: Player
@@ -31,28 +43,27 @@ class MortgageRentLog(Log):
         return f"«{self.lot.name}» в залоге. Ренты нет."
 
 
+@dataclass
 class EndLog(Log):
     category = "end"
+    reason: str
+    winners: list[str]
 
     def __str__(self) -> str:
-        return "Партия окончена."
+        result = "Ничья" if len(self.winners) > 1 else "Первое место"
+        end = "по капиталу" if self.reason == "capital" else "остался один игрок"
+        return f"Партия завершена · {end} · {result} · {', '.join(self.winners)}"
 
 
 @dataclass
 class BankruptcyLog(Log):
-    category = "end"
+    category = "bankruptcy"
     player: Player
+    reason: str
+    shortfall: int
 
     def __str__(self) -> str:
-        return f"{self.player.name} · банкротство. Имущество вернулось банку."
-
-
-@dataclass
-class GoToJailLog(Log):
-    player: Player
-
-    def __str__(self) -> str:
-        return f"{self.player.name} · отправление в тюрьму."
+        return f"{self.player.name} · банкротство · {self.reason} · не хватило {self.shortfall} $."
 
 
 @dataclass
@@ -76,6 +87,7 @@ class StartCashLog(Log):
 
 @dataclass
 class JailRollLog(Log):
+    category = "move"
     player: Player
     first: int
     second: int
@@ -182,13 +194,15 @@ class CardLog(Log):
 
 @dataclass
 class MoveLog(Log):
+    category = "move"
     player: Player
-    first: int
-    second: int
+    start: int
+    end: int
     tile: Tile
+    reason: str
 
     def __str__(self) -> str:
-        return f"{self.player.name} · {self.first} + {self.second} → {self.tile.name}."
+        return f"{self.player.name} · {self.reason} · {self.start} → {self.end} ({self.tile.name})."
 
 
 @dataclass

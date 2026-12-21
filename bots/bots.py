@@ -9,6 +9,7 @@ from bots.smart_bot import SmartBot
 from bots.random_bot import RandomBot
 from bots.analyzing_bot import AnalyzingBot
 from bots.hunter_bot import HunterBot
+from bots.llm.llm_bot import LLMBot
 
 BOTS = {}
 
@@ -24,6 +25,7 @@ register_bot("smart", "Умный бот", SmartBot)
 register_bot("random", "Случайный бот", RandomBot)
 register_bot("analyzing", "Мудрый бот", AnalyzingBot)
 register_bot("hunter", "Охотник", HunterBot)
+register_bot("llm", "LLM (каркас)", LLMBot)
 
 
 @dataclass
@@ -37,7 +39,11 @@ class BotConfig:
             raise ValueError(f"Неизвестный бот {self.code!r}.")
         if not isinstance(self.params, dict):
             raise ValueError("Проверьте параметры бота.")
-        strategy = BOTS[self.code]["bot_class"](**self.params)
+        params = self.params.copy()
+        if self.code == "llm":
+            # В смешанной партии форма присылает один резерв для всех соперников.
+            params.pop("reserve", None)
+        strategy = BOTS[self.code]["bot_class"](**params)
         return Bot(seat, self.name, seed, strategy)
 
 

@@ -56,8 +56,14 @@ district. Otherwise keep the mortgage.""",
 }
 CHOICE_PROMPT = """Choose one available option. Use its number as "choice", e.g. {"choice":0} for option 0.
 Do not return the lot id or other option details."""
-PRICE_PROMPT = """If the selected option has price_range, also include "price" within that inclusive range.
-Otherwise omit "price"."""
+TRADE_PROMPT = """For offer or sell, return just "choice" to use the listed default_price.
+Only add "price" to propose another amount within that option's inclusive price_range."""
+COUNTER_PROMPT = """For counter, include both "choice" and an integer "price" inside its inclusive price_range.
+For accept or reject, return only "choice"."""
+
+
+class EmptyCompletion(ModelError):
+    """Провайдер сообщил stop, но не прислал ни команды, ни вызова инструмента."""
 
 
 def _settings() -> dict[str, str]:
@@ -156,9 +162,18 @@ def _chat(messages, settings, use_tools, timeout, report):
         raise ModelError("Нет объекта choices[0].message в ответе OpenRouter.")
     if message.get("refusal"):
         raise ModelError("Модель отказалась выполнить запрос.")
-    if not message.get("content") and not message.get("tool_calls"):
+    content = message.get("content")
+    if isinstance(content, list) and all(
+        isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+        for part in content
+    ):
+        content = "".join(part["text"] for part in content)
+        message = {**message, "content": content}
+    empty = content is None or (isinstance(content, str) and not content.strip())
+    if empty and not message.get("tool_calls"):
         detail = f"finish_reason={finish}" if isinstance(finish, str) else ""
-        raise ModelError("Пустой ответ модели (message.content).", detail)
+        error = EmptyCompletion if finish == "stop" else ModelError
+        raise error("Пустой ответ модели (message.content).", detail)
     return message
 
 
@@ -248,7 +263,7 @@ def _bid(reply, cash):
 
 
 def _choice(reply, options):
-    """Собираем команду из разрешённого варианта. Модель может задать только цену."""
+    """Лот, участника и базовую цену берём из показанного модели варианта."""
     index = reply.get("choice") if isinstance(reply, dict) else None
     if type(index) is not int or index not in options:
         raise ModelError("Модель выбрала недоступный вариант действия.")
@@ -260,7 +275,12 @@ def _choice(reply, options):
     # постройки) не меняет выбранный ход и не передаётся в движок.
     if "price_range" in option:
         low, high = option["price_range"]
-        price = reply.get("price")
+        price = reply.get("price", option.get("default_price"))
+        if "default_price" in option and type(price) is int and not low <= price <= high:
+            # При ошибке в сумме сохраняем выбранную сделку на показанных условиях.
+            price = option["default_price"]
+            log.info("Вариант %d · цена вне диапазона %d–%d · использована цена из списка %d $",
+                     index, low, high, price)
         if type(price) is not int or not low <= price <= high:
             raise ModelError(f"Нужна целая цена сделки от {low} до {high}.")
         action["price"] = price
@@ -268,7 +288,7 @@ def _choice(reply, options):
 
 
 def choose_strategy(view, *, report, requests_used):
-    """Один запрос на выбор действия либо на предел ставки для всего аукциона."""
+    """Выбираем действие из списка либо предел ставки для всего аукциона."""
     topics = {"auction": "аукцион", "roll": "перед броском", "reply": "ответ на сделку",
               "debt": "погашение долга", "transfer": "переход залога"}
     phase = view["phase"]
@@ -282,7 +302,7 @@ def choose_strategy(view, *, report, requests_used):
         report["lot"] = view["trade"]["lot"]
     prompt = f"{PHASE_PROMPTS[phase]}\n{CHOICE_PROMPT}"
     if any("price_range" in option for option in view["options"].values()):
-        prompt += f"\n{PRICE_PROMPT}"
+        prompt += "\n" + (TRADE_PROMPT if phase == "roll" else COUNTER_PROMPT)
     return _ask(view, context, report, requests_used, prompt=prompt,
                 validate=lambda reply: _choice(reply, view["options"]))
 
@@ -290,6 +310,7 @@ def choose_strategy(view, *, report, requests_used):
 def _ask(summary, context, report, requests_used, *, prompt, validate, tool_view=None):
     settings = _settings()
     report.pop("token_limit", None)
+    report.pop("retried_empty", None)
     key = settings["OPENROUTER_API_KEY"]
     report.update(model=safe_text(settings["OPENROUTER_MODEL"], key),
                   provider=safe_text(settings["OPENROUTER_PROVIDER"], key) or "авто", step="настройки")
@@ -323,7 +344,18 @@ def _ask(summary, context, report, requests_used, *, prompt, validate, tool_view
         report["step"] = "запрос 1"
         log.info("%s · запрос к OpenRouter · %s / %s · ключ из %s",
                  context, report["model"], report["provider"], source)
-        message = _chat(messages, settings, use_tools, timeout, report)
+        try:
+            message = _chat(messages, settings, use_tools, timeout, report)
+        except EmptyCompletion:
+            # Только для выбора из списка. Одиночная проверка покупки, вызов
+            # инструмента и настройка резерва сохраняют прежний бюджет.
+            if remaining < 2 or not summary.get("options"):
+                raise
+            report["retried_empty"] = True
+            report["step"] = "запрос 2 после пустого ответа"
+            log.warning("%s · пустой ответ (finish_reason=stop) · повторяем один раз", context)
+            messages[0]["content"] += '\nYour final answer must include the selected option number as "choice".'
+            message = _chat(messages, settings, False, timeout, report)
         if message.get("tool_calls"):
             report["step"] = "вызов инструмента"
             tool_id = _tool_id(message["tool_calls"], use_tools)

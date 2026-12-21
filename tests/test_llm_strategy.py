@@ -17,6 +17,12 @@ def response(**reply):
     return io.BytesIO(json.dumps(data).encode())
 
 
+def stopped(content=None, tokens=12):
+    message = {"content": content, "reasoning": "PRIVATE_MODEL_OUTPUT"}
+    data = {"choices": [{"message": message, "finish_reason": "stop"}], "usage": {"total_tokens": tokens}}
+    return io.BytesIO(json.dumps(data).encode())
+
+
 class StrategyTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, OPENROUTER_API_KEY="test-key",
@@ -81,6 +87,57 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(self.view()["trade"]["buyer"], self.bot.id)
         self.assertEqual(game.owners[1], self.bot.id)
         self.assertEqual(self.http.call_count, 2)
+
+    def test_offer_without_price_uses_visible_quote_and_keeps_reserve(self):
+        game = self.game
+        game.active, game.round = self.bot.id, 47
+        game.owners[37], game.owners[39] = self.human.id, self.bot.id
+        self.bot.cash = 75 + 185
+        self.http.return_value = response(choice=1)
+        self.assertEqual(bot_step(game), {"type": "offer", "lot": 37, "price": 185})
+        offer = self.view()["options"]["1"]
+        self.assertEqual(offer["price_range"], [1, 185])
+        self.assertEqual(offer["default_price"], 185)
+        self.assertTrue(game.apply({"type": "accept"}))
+        self.assertEqual(self.bot.cash, 75)
+        self.assertEqual(self.strategy.failed_requests, 0)
+        self.http.assert_called_once()
+
+    def test_offer_zero_price_uses_quote_after_mortgage_interest(self):
+        game = self.game
+        game.active, game.round = self.bot.id, 21
+        game.owners[37], game.owners[39] = self.human.id, self.bot.id
+        game.mortgaged[37] = True
+        self.bot.cash = 75 + 162 + BOARD[37].interest
+        self.http.return_value = response(choice=1, price=0)
+        self.assertEqual(bot_step(game), {"type": "offer", "lot": 37, "price": 162})
+        self.assertEqual(self.view()["options"]["1"]["price_range"], [1, 162])
+        self.assertEqual(self.strategy.fallback_count, 0)
+        self.http.assert_called_once()
+
+    def test_sale_above_buyers_cash_uses_quote_from_same_option(self):
+        game = self.game
+        game.active, game.round = self.bot.id, 9
+        game.owners[37], game.owners[39] = self.human.id, self.bot.id
+        self.human.cash = 702
+        self.http.return_value = response(choice=2, price=999)
+        with self.assertLogs("monopoly.llm", "INFO") as logs:
+            action = bot_step(game)
+        sale = self.view()["options"]["2"]
+        self.assertEqual(sale["price_range"], [1, 702])
+        self.assertEqual(sale["default_price"], 600)
+        self.assertEqual(action, {"type": "sell", "buyer": 0, "lot": 39, "price": 600})
+        self.assertIn("цена из списка 600", " ".join(logs.output))
+        self.assertEqual(self.strategy.failed_requests, 0)
+        self.http.assert_called_once()
+
+    def test_unaffordable_sale_is_not_auto_priced_below_equity(self):
+        self.game.active = self.bot.id
+        self.game.owners[1], self.game.owners[3] = 0, 1
+        self.human.cash = 1
+        self.http.return_value = response(choice=0)
+        self.assertEqual(self.bot.choose_action(self.game), {"type": "roll"})
+        self.assertNotIn("sell", [o["type"] for o in self.view()["options"].values()])
 
     def test_model_proposes_sale_and_skips_duplicate_after_rejection(self):
         game = self.game
@@ -205,6 +262,45 @@ class StrategyTests(unittest.TestCase):
         self.assertNotIn("price_range", prompt)
         self.assertEqual(self.strategy.failed_requests, 0)
         self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 1})
+        self.http.assert_called_once()
+
+    def test_empty_stop_retries_once_without_replaying_private_output(self):
+        self.start_groq_debt()
+        self.http.side_effect = [stopped(), stopped('{"choice":1}', tokens=25)]
+        with self.assertLogs("monopoly.llm", "INFO") as logs:
+            self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 3})
+        first, retry = [json.loads(c.args[0].data) for c in self.http.call_args_list]
+        self.assertEqual(first["messages"][1], retry["messages"][1])
+        self.assertNotEqual(first["messages"][0], retry["messages"][0])
+        self.assertNotIn("PRIVATE_MODEL_OUTPUT", str(retry) + str(logs.output))
+        self.assertEqual(self.strategy.last_diagnostic["tokens"], 37)
+        self.assertNotIn("error", self.strategy.last_diagnostic)
+        self.assertEqual((self.strategy.requests_used, self.strategy.failed_requests), (2, 1))
+        self.assertEqual(self.strategy.fallback_count, 0)
+
+    def test_two_empty_stops_use_local_action_once(self):
+        self.start_groq_debt()
+        self.http.side_effect = [stopped(" \n"), stopped("")]
+        with self.assertLogs("monopoly.llm", "ERROR"):
+            self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 1})
+        self.assertEqual((self.strategy.requests_used, self.strategy.failed_requests), (2, 2))
+        self.assertEqual(self.strategy.fallback_count, 1)
+        self.assertEqual(self.http.call_count, 2)
+
+    def test_empty_stop_never_exceeds_budget(self):
+        self.start_groq_debt()
+        os.environ["OPENROUTER_MAX_REQUESTS"] = "1"
+        self.http.return_value = stopped()
+        with self.assertLogs("monopoly.llm", "ERROR"):
+            self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 1})
+        self.assertEqual((self.strategy.requests_used, self.strategy.failed_requests), (1, 1))
+        self.http.assert_called_once()
+
+    def test_text_parts_are_one_validated_command_without_retry(self):
+        self.start_groq_debt()
+        self.http.return_value = stopped([{"type": "text", "text": '{"choice":'}, {"type": "text", "text": '1}'}])
+        self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 3})
+        self.assertEqual(self.strategy.failed_requests, 0)
         self.http.assert_called_once()
 
     def test_groq_parsing_error_is_explained_and_uses_local_bot_once(self):

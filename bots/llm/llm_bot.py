@@ -65,8 +65,9 @@ class LLMBot:
 
     def _record_requests(self, report):
         self.requests_used += report["requests"]
-        # При двух вызовах первый уже вернул запрос инструмента. Ошибка
-        # относится только к последнему вызову. Без ключа запроса не было.
+        # Пустую первую попытку учитываем даже после удачного повтора.
+        if report.get("retried_empty"):
+            self.failed_requests += 1
         if report["requests"] and "error" in report:
             self.failed_requests += 1
 

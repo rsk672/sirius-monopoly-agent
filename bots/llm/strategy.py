@@ -107,17 +107,23 @@ def _trade_options(game, reserve):
                 continue
             data = _property(game, lot)
             if player.id in data["set_owners"]:
-                purchases.append({"type": "offer", "lot": lot, "price_range": [1, limit], **data})
+                equity = data["value"] - data.get("mortgage", 0)
+                purchases.append({"type": "offer", "lot": lot, "price_range": [1, limit],
+                                  "default_price": min(limit, equity), **data})
     if "sell" in legal:
         for lot in game.own_sale_lots(player):
             data = _property(game, lot)
+            # Как у Мудрого бота, просим больше за участок из своей группы.
+            equity = data["value"] - data.get("mortgage", 0)
+            target = 2 * equity if data["set_owners"].count(player.id) > 1 else 3 * equity // 2
             for buyer in game.players:
                 if buyer == player or buyer.out:
                     continue
                 limit = game.trade_limit(buyer, lot)
-                if limit > 0 and (buyer.id in data["set_owners"] or player.cash < reserve):
+                # Не предлагаем автоматически продать дешевле стоимости за вычетом залога.
+                if limit >= equity and (buyer.id in data["set_owners"] or player.cash < reserve):
                     sales.append({"type": "sell", "buyer": buyer.id, "lot": lot,
-                                  "price_range": [1, limit], **data})
+                                  "price_range": [1, limit], "default_price": min(limit, target), **data})
 
     # В короткую сводку в первую очередь попадают сделки, завершающие набор.
     def missing(option):

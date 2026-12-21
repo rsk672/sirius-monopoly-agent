@@ -338,7 +338,11 @@ class LLMBotTests(unittest.TestCase):
     def test_plain_decision_reaches_engine(self):
         self.http.return_value = response(content='{"choice":1}')
         view = observe(self.game)
-        self.assertEqual(bot_step(self.game), {"type": "auction"})
+        with self.assertLogs("monopoly.llm", "INFO") as events:
+            self.assertEqual(bot_step(self.game), {"type": "auction"})
+        output = " ".join(events.output)
+        self.assertIn("запрос к OpenRouter", output)
+        self.assertNotIn("тайм-аут", output.lower())
         self.assertEqual(self.game.phase, "auction")
         request = self.http.call_args.args[0]
         payload = json.loads(request.data)

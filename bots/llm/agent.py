@@ -321,8 +321,8 @@ def _ask(summary, context, report, requests_used, *, prompt, validate, tool_view
             raise ModelError("OPENROUTER_TIMEOUT должен быть целым числом от 1 до 120 секунд.")
         timeout = int(raw)
         report["step"] = "запрос 1"
-        log.info("%s · OpenRouter · %s / %s · ключ из %s · тайм-аут %d с",
-                 context, report["model"], report["provider"], source, timeout)
+        log.info("%s · запрос к OpenRouter · %s / %s · ключ из %s",
+                 context, report["model"], report["provider"], source)
         message = _chat(messages, settings, use_tools, timeout, report)
         if message.get("tool_calls"):
             report["step"] = "вызов инструмента"

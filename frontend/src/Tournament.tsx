@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from './api';
-import type { Catalog, Standing } from './types';
+import type { BotConfig, Catalog, Standing } from './types';
 import { Token } from './ui';
 import './tournament.css';
 
@@ -25,11 +25,21 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
   async function run(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const bots = seats.map(i => ({
-      name: 'Бот ' + (i + 1),
-      class: codes[i],
-      config: codes[i] === 'llm' ? {} : { reserve: Number(form.get('reserve' + i)) },
-    }));
+    const bots = seats.map(i => {
+      const config: BotConfig = {};
+      if (codes[i] === 'llm') {
+        const tools = form.get('llm_tools' + i);
+        if (tools === 'true' || tools === 'false') config.use_tools = tools === 'true';
+        config.reconsider_auctions = form.has('reconsider_auctions' + i);
+        config.llm_debt = form.has('llm_debt' + i);
+        config.llm_redeem = form.has('llm_redeem' + i);
+        const budget = form.get('max_requests' + i);
+        if (budget !== null && budget !== '') config.max_requests = Number(budget);
+      } else {
+        config.reserve = Number(form.get('reserve' + i));
+      }
+      return { name: 'Бот ' + (i + 1), class: codes[i], config };
+    });
     setBusy(true);
     setRows([]);
     setError('');
@@ -83,6 +93,21 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
                   <input value={codes[i] === 'smart' ? 'Авто' : 'Нет'} disabled />
                 </label>
               )}
+              {codes[i] === 'llm' && <>
+                <label>Инструменты
+                  <select name={'llm_tools' + i} defaultValue="env">
+                    <option value="env">Из .env</option><option value="true">Включены</option><option value="false">Выключены</option>
+                  </select>
+                </label>
+                <label>Лимит запросов на партию
+                  <input name={'max_requests' + i} type="number" min="0" max="999999" step="1" placeholder="Из .env" />
+                </label>
+                <div className="llm-experiments">
+                  <label><input name={'reconsider_auctions' + i} type="checkbox" /> Пересмотр лимита аукциона</label>
+                  <label><input name={'llm_debt' + i} type="checkbox" /> Долги через LLM</label>
+                  <label><input name={'llm_redeem' + i} type="checkbox" /> Выкуп залогов через LLM</label>
+                </div>
+              </>}
               {!['llm', 'smart', 'random'].includes(codes[i]) && (
                 <label>Резерв, $
                   <input name={'reserve' + i} type="number" defaultValue={100 * i} min="0" required />
@@ -99,7 +124,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
     </form>
     {error && <p role="alert">{error}</p>}
     {rows.length > 0 && <div className="panel results" aria-live="polite">
-      <h2>Итоги турнира</h2>
+      <div className="row"><h2>Итоги турнира</h2><small>Завершено партий · {rows[0].games}</small></div>
       <table>
         <thead><tr>
           <th>Участник</th><th>Партий</th><th>Побед</th><th>Ничьих</th>
@@ -116,6 +141,20 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
           <td>{num(row.net_rent_per_turn, true)}</td><td>{num(row.avg_price_ratio)}</td>
         </tr>)}</tbody>
       </table>
+      {rows.map(row => row.llm_games && <details className="llm-games" key={row.name} open={row.games <= 4}>
+        <summary>{row.name} · запросов {row.llm_requests} · с ошибкой {row.llm_errors}</summary>
+        <p>Решений модели {row.llm_model_decisions ?? 0} · локальных {row.llm_local_decisions ?? 0} · инструментов {row.llm_tool_calls ?? 0} · fallback {row.llm_fallback_count ?? 0} · исчерпаний бюджета {row.llm_budget_exhaustions ?? 0}</p>
+        <ol>{row.llm_games.map(game => <li key={game.game_id}>
+          <div>
+            <b>Партия №{game.game_id + 1} · место {game.place}</b>
+            <small>Seed {game.seed} · раундов {game.rounds}</small>
+          </div>
+          <div>{game.result}</div>
+          <div>Запросов {game.requests}<small>С ошибкой {game.errors}</small>
+            <small>LLM {game.model_decisions} · Python {game.local_decisions}</small>
+            <small>Tools {game.tool_calls} · fallback {game.fallback_count} · лимит {game.budget_exhaustions}</small></div>
+        </li>)}</ol>
+      </details>)}
     </div>}
   </section>;
 }

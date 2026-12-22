@@ -5,12 +5,16 @@ from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
 from threading import Lock
+from time import strftime
 from uuid import uuid4
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from bots.bots import BOTS, BotConfig, bot_step
+from bots.bots import BOTS, BotConfig, bot_step, prepare_bots
+from bots.llm.llm_bot import LLMBot
+from game_stats import announce_end, llm_stats
+from logs import EndLog
 from tournament import run_tournament, standings
 from engine import AREAS, BOARD, BOARD_SIZE, CHANCE_CARDS, CHEST_CARDS, ROUND_LIMIT, START_CASH, TRADE_LIMIT, Game, Player
 
@@ -48,6 +52,8 @@ class GameSession:
     game: Game
     id: str = field(default_factory=lambda: uuid4().hex)
     version: int = 0
+    lock: Lock = field(default_factory=Lock)
+    llm_diagnostic: dict | None = None
 
 
 # Локальный сервер хранит последние 100 партий. Турниры в этот список не попадают.
@@ -71,6 +77,12 @@ def table(session):
         {key.name: deepcopy(getattr(player, key.name)) for key in fields(Player)}
         for player in game.players
     ]
+    for player in game.players:
+        stats = llm_stats(game, player)
+        if stats is not None:
+            state["players"][player.id]["llm"] = stats
+    if session.llm_diagnostic:
+        state["llm"] = session.llm_diagnostic.copy()
     state["view"] = {
         "stock": game.stock(), "actor": game.actor.id, "actions": game.actions(),
         "bank": game.bank_options(),
@@ -103,7 +115,18 @@ def new_session(body):
             name += f" {codes[:seat].count(code)}"
         bot = BotConfig(name, code, body.get("bot_params", {}))
         players.append(bot.create(seat, body["seed"]))
-    return GameSession(Game(players, seed=body["seed"]))
+    game = Game(players, seed=body["seed"])
+
+    def log_event(entry):
+        if isinstance(entry, EndLog):
+            announce_end(game, entry)
+        elif entry.category == "move":
+            print(f"{strftime('%H:%M:%S')} [MOVE] Раунд {game.round} · игрок {entry.player.id} · {entry}",
+                  flush=True)
+
+    game.logger = log_event
+    prepare_bots(game)
+    return GameSession(game)
 
 
 def handle_api(path, body):
@@ -115,30 +138,40 @@ def handle_api(path, body):
                   "workers": body.get("workers", 1)}
         return standings(run_tournament(config))
 
-    # Параллельные запросы не должны применять два хода к одной версии партии.
-    with sessions_lock:
-        if path == "/api/new":
-            session = new_session(body)
+    if path == "/api/new":
+        # Выбор резерва через OpenRouter не должен задерживать другие партии.
+        session = new_session(body)
+        with sessions_lock:
             sessions[session.id] = session
             if len(sessions) > MAX_SESSIONS:
                 sessions.popitem(last=False)
-            return table(session)
-        if path not in ("/api/action", "/api/advance"):
-            raise ValueError("Неизвестный запрос.")
+        return table(session)
+    if path not in ("/api/action", "/api/advance"):
+        raise ValueError("Неизвестный запрос.")
 
+    with sessions_lock:
         session = sessions.get(body["game_id"])
         if session is None:
             raise ValueError("Партия больше не хранится на сервере. Начните новую игру.")
         sessions.move_to_end(session.id)
+
+    # Ожидание ответа модели блокирует ходы только в этой партии.
+    with session.lock:
         if body["version"] != session.version:
             # При повторе запроса вернём актуальный снимок без второго действия.
             return table(session)
 
         game = session.game
+        diagnostic = None
         if path == "/api/advance":
-            bot_step(game)
+            actor = game.actor
+            action = bot_step(game)
+            strategy = actor.strategy
+            if isinstance(strategy, LLMBot) and strategy.last_diagnostic:
+                diagnostic = dict(strategy.last_diagnostic, action=action["type"])
         elif game.actor.kind != "human" or not game.apply(body["action"]):
             raise ValueError("Недопустимый ход.")
+        session.llm_diagnostic = diagnostic
         session.version += 1
         return table(session)
 

@@ -3,10 +3,11 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 import csv
 from dataclasses import asdict, dataclass, fields
+import multiprocessing
 from pathlib import Path
 import random
 import sys
-import threading
+import time
 import tomllib
 
 from bots.bots import BotConfig, bot_step
@@ -65,6 +66,25 @@ def play_game(bots, seed, game_id=0, logger=None):
     return results(game, game_id, actions)
 
 
+_worker_log_lock = None
+
+
+def _init_worker(log_lock):
+    global _worker_log_lock
+    _worker_log_lock = log_lock
+
+
+def _play_game_job(bots, seed, game_id, log_events):
+    if not log_events:
+        return play_game(bots, seed, game_id)
+
+    def logger(*args, **kwargs):
+        with _worker_log_lock:
+            print(*args, **kwargs)
+
+    return play_game(bots, seed, game_id, logger)
+
+
 def run_tournament(config, skip=()):
     entries = config["bots"]
     if not isinstance(entries, list) or not 2 <= len(entries) <= 4:
@@ -104,8 +124,10 @@ def run_tournament(config, skip=()):
             yield play_game(seats, seed, game_id, print if log_events else None)
         return
 
-    with ThreadPoolExecutor(max_workers=min(workers, max(1, count - len(skip)))) as pool:
-        futures = [pool.submit(play_game, seats, seed, game_id, logger)
+    with ProcessPoolExecutor(max_workers=min(workers, max(1, count - len(skip))),
+                             initializer=_init_worker,
+                             initargs=(multiprocessing.Lock(),)) as pool:
+        futures = [pool.submit(_play_game_job, seats, seed, game_id, log_events)
                    for game_id, seats, seed in schedule()]
         try:
             for future in futures:
@@ -148,6 +170,8 @@ def format_table(headers, rows, tab=8):
 PLAYER_COLUMNS = ["game_id", "seed", "rounds", "end_type"] + [f.name for f in fields(BotStats)]
 GAME_COLUMNS = ["game_id", "seed", "rounds", "end_type"]
 STANDINGS_COLUMNS = ["name", "games", "wins", "draws", "bankruptcies", "win_rate", "avg_place"]
+SAVE_EVERY = 10
+SAVE_INTERVAL = 5.0
 
 
 def save_tournament(out_dir, games):
@@ -198,14 +222,34 @@ def play_tournament(config, out_dir, resume=False, extra_csv=None, target=None):
     count = config["round_count"]
     games = [game for game in games if game.game_id < count]
     completed = {game.game_id for game in games}
+
+    save_every = max(SAVE_EVERY, count // 20)
+    pending = 0
+    dirty = False
+    last_save = time.monotonic()
+
+    def flush():
+        nonlocal pending, dirty, last_save
+        if dirty:
+            save_tournament(out_dir, games)
+            dirty = False
+        pending = 0
+        last_save = time.monotonic()
+
     try:
         for game in run_tournament(config, skip=completed):
             games.append(game)
-            save_tournament(out_dir, games)
+            pending += 1
+            dirty = True
+            if pending >= save_every or time.monotonic() - last_save >= SAVE_INTERVAL:
+                flush()
     except (Exception, KeyboardInterrupt):
+        flush()
         print(f"Турнир остановлен. Завершено партий: {len(games)} из {count}. "
               f"Продолжить: python3 tournament.py {target or out_dir} --resume", file=sys.stderr)
         raise
+    else:
+        flush()
     if extra_csv:
         player_rows = []
         for game in sorted(games, key=lambda g: g.game_id):
@@ -221,7 +265,7 @@ def main():
     parser.add_argument("file", nargs="?", default="tournament.toml",
                         help="Папка турнира с tournament.toml или путь к TOML")
     parser.add_argument("--csv", help="Дополнительно сохранить статистику игроков в этот CSV")
-    parser.add_argument("--workers", type=int, help="Число потоков для партий (по умолчанию из TOML)")
+    parser.add_argument("--workers", type=int, help="Число процессов для партий (по умолчанию из TOML)")
     parser.add_argument("--resume", action="store_true", help="Продолжить партии из CSV в папке")
     args = parser.parse_args()
     config_path, out_dir = resolve_paths(args.file)

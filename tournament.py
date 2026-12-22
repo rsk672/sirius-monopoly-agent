@@ -5,6 +5,7 @@ import csv
 from dataclasses import asdict, dataclass, fields
 import os
 from pathlib import Path
+import random
 import sys
 import tempfile
 import threading
@@ -80,7 +81,7 @@ def run_tournament(config, skip=()):
     start = config.get("seed_start", 0)
     if type(count) is not int or count < 1:
         raise ValueError("Укажите положительное число партий.")
-    if type(start) is not int or start < 0 or start + (count - 1) // len(bots) > UINT32:
+    if type(start) is not int or start < 0 or start + count - 1 > UINT32:
         raise ValueError("Проверьте диапазон seed.")
 
     workers = config.get("workers", 1)
@@ -100,10 +101,11 @@ def run_tournament(config, skip=()):
         for game_id in range(count):
             if game_id in skip:
                 continue
-            # Один seed на полный круг рассадок. Имя остаётся у бота при смене места.
-            offset, shift = divmod(game_id, len(bots))
-            seats = bots[shift:] + bots[:shift]
-            yield game_id, seats, start + offset
+            # Каждая партия получает новый seed и случайную рассадку.
+            seed = start + game_id
+            seats = list(bots)
+            random.Random(f"{seed}:seats").shuffle(seats)
+            yield game_id, seats, seed
 
     if workers == 1:
         for game_id, seats, seed in schedule():

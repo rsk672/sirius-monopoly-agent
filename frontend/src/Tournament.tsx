@@ -7,7 +7,7 @@ import './tournament.css';
 export default function Tournament({ catalog }: { catalog: Catalog }) {
   const [count, setCount] = useState(2);
   const [codes, setCodes] = useState(() => Array<string>(4).fill(Object.keys(catalog.bots)[0]));
-  const [seeds, setSeeds] = useState(10);
+  const [games, setGames] = useState(25);
   const [busy, setBusy] = useState(false);
   const [rows, setRows] = useState<Standing[]>([]);
   const [error, setError] = useState('');
@@ -26,7 +26,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
     setError('');
     try {
       const ranking = await api('tournament', {
-        bots, round_count: seeds * count, seed_start: Number(form.get('start')),
+        bots, round_count: games, seed_start: Number(form.get('start')),
       });
       const names = new Map(bots.map(bot => [bot.name, catalog.bots[bot.class]]));
       setRows(ranking.map(row => ({ ...row, name: row.name + ' · ' + names.get(row.name) })));
@@ -39,7 +39,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
 
   return <section className="tournament">
     <h1>Турнир ботов</h1>
-    <p>На каждом seed все боты по очереди ходят первыми. Рейтинг учитывает долю побед, затем среднее место.</p>
+    <p>Каждая партия играется на новом seed, а порядок участников случайно перемешивается. Рейтинг учитывает долю побед, затем среднее место.</p>
     <form onSubmit={run} onChange={() => { setRows([]); setError(''); }}>
       <fieldset disabled={busy}>
         <div className="panel tournament-options">
@@ -49,11 +49,11 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
             </select>
           </label>
           <label>Первый seed
-            <input name="start" type="number" defaultValue="0" min="0" max={4294967296 - seeds} required />
+            <input name="start" type="number" defaultValue="0" min="0" max={4294967296 - games} required />
           </label>
-          <label>Количество seed
-            <select value={seeds} onChange={e => setSeeds(Number(e.target.value))}>
-              {[1, 5, 10, 25].map(n => <option key={n}>{n}</option>)}
+          <label>Количество партий
+            <select value={games} onChange={e => setGames(Number(e.target.value))}>
+              {[10, 25, 50, 100].map(n => <option key={n}>{n}</option>)}
             </select>
           </label>
         </div>
@@ -83,7 +83,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
           </article>)}
         </div>
         <div className="launch">
-          <strong>Всего партий · {seeds * count}</strong>
+          <strong>Всего партий · {games}</strong>
           <button className="primary">{busy ? 'Идут партии…' : 'Запустить турнир'}</button>
         </div>
       </fieldset>

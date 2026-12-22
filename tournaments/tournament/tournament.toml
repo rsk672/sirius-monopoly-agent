@@ -1,6 +1,6 @@
 [config]
 # Всего партий. Каждая партия играется на новом seed со случайной рассадкой ботов.
-round_count = 500
+round_count = 100
 seed_start = 1
 log_round_events = false
 verbose_log = false

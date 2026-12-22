@@ -417,7 +417,7 @@ class AnalyzingBot:
         if not deal.get("countered"):
             # Мы — продавец, соперник предлагает цену за наш участок.
             buyer = game.players[deal["from"]]
-            limit = min(game.trade_limit(buyer, lot))
+            limit = game.trade_limit(buyer, lot)
             buyer_wants = completes(buyer.id)
             if buyer_wants:
                 # Никогда не отдаём участок, завершающий монополию соперника.

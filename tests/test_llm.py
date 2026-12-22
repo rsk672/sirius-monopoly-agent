@@ -1,4 +1,3 @@
-import io
 import json
 import os
 import socket
@@ -7,7 +6,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.error import HTTPError, URLError
+
+import httpx
 
 from bots.bots import BotConfig, bot_step
 from bots.llm.agent import BASE_PROMPT, decide
@@ -19,7 +19,7 @@ from play import handle_api, sessions
 
 def response(**message):
     data = {"choices": [{"message": {"role": "assistant", **message}}]}
-    return io.BytesIO(json.dumps(data).encode())
+    return httpx.Response(200, json=data)
 
 
 def call_tool(name="rent_risk", **fields):
@@ -30,6 +30,10 @@ def call_tool(name="rent_risk", **fields):
 
 class LLMBotTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, OPENROUTER_API_KEY="test-key", clear=True))
+        self.env_file = Path(self.enterContext(TemporaryDirectory())) / ".env"
+        self.enterContext(patch("bots.llm.agent.ENV_FILE", self.env_file))
+        self.http = self.enterContext(patch.object(httpx.HTTPTransport, "handle_request"))
         # Тесты отдельных ходов не расходуют запрос на открытие партии.
         self.bot = BotConfig("LLM", "llm", {"local_reserve": DEFAULT_RESERVE}).create(1, 42)
         self.game = Game([Player(0, "Opponent"), self.bot])
@@ -37,10 +41,6 @@ class LLMBotTests(unittest.TestCase):
         self.game.phase = "buy"
         self.bot.pos = 11
         self.bot.cash = BOARD[11].price + 100  # Спорная покупка, нужен запрос.
-        self.enterContext(patch.dict(os.environ, OPENROUTER_API_KEY="test-key", clear=True))
-        self.env_file = Path(self.enterContext(TemporaryDirectory())) / ".env"
-        self.enterContext(patch("bots.llm.agent.ENV_FILE", self.env_file))
-        self.http = self.enterContext(patch("bots.llm.agent.urlopen"))
 
     def new_game(self, **params):
         state = handle_api("/api/new", {"bot": "llm", "seed": 42, **params})
@@ -65,7 +65,7 @@ class LLMBotTests(unittest.TestCase):
             self.assertIn(f" {amount} $", event["text"])
             self.assertIn("выбрала модель", event["text"])
             self.assertIn(event["text"], " ".join(logs.output))
-            request = json.loads(self.http.call_args_list[seat - 1].args[0].data)
+            request = json.loads(self.http.call_args_list[seat - 1].args[0].content)
             self.assertNotIn("tools", request)
             opening = json.loads(request["messages"][1]["content"])
             self.assertEqual(opening["starting_cash"], START_CASH)
@@ -144,13 +144,13 @@ class LLMBotTests(unittest.TestCase):
         self.http.side_effect = lambda *a, **kw: response(content='{"choice":0}')
         self.env_file.write_text("OPENROUTER_API_KEY=first")
         decide(view)
-        self.assertEqual(self.http.call_args.args[0].get_header("Authorization"), "Bearer test-key")
+        self.assertEqual(self.http.call_args.args[0].headers["Authorization"], "Bearer test-key")
         os.environ.pop("OPENROUTER_API_KEY")
         for key in ("first", "second"):
             self.env_file.write_text(f'OPENROUTER_API_KEY="{key}"')
             self.assertEqual(decide(view), {"type": "buy"})
             request = self.http.call_args.args[0]
-            self.assertEqual(request.get_header("Authorization"), f"Bearer {key}")
+            self.assertEqual(request.headers["Authorization"], f"Bearer {key}")
         self.env_file.write_text("OPENROUTER_API_KEY=")
         self.assertIsNone(decide(view))
         self.env_file.unlink()
@@ -172,9 +172,9 @@ class LLMBotTests(unittest.TestCase):
         self.assertEqual(decide(view, True), {"type": "buy"})
         for call in self.http.call_args_list:
             request = call.args[0]
-            self.assertEqual(request.full_url, "https://example.test/api/v1/chat/completions")
-            self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
-            payload = json.loads(request.data)
+            self.assertEqual(str(request.url), "https://example.test/api/v1/chat/completions")
+            self.assertEqual(request.headers["Authorization"], "Bearer test-key")
+            payload = json.loads(request.content)
             self.assertEqual(payload["model"], "openai/gpt-oss-20b")
             self.assertEqual(payload["provider"], {"only": ["groq"], "allow_fallbacks": False})
             self.assertEqual(payload["reasoning"], {"effort": "low", "exclude": True})
@@ -182,14 +182,14 @@ class LLMBotTests(unittest.TestCase):
             self.assertIn("JSON", payload["messages"][0]["content"])
             self.assertTrue(payload["messages"][0]["content"].startswith(BASE_PROMPT))
             self.assertNotIn("response_format", payload)
-        followup = json.loads(self.http.call_args.args[0].data)
+        followup = json.loads(self.http.call_args.args[0].content)
         self.assertEqual(followup["messages"][-2]["reasoning_details"], details)
 
         self.env_file.write_text("OPENROUTER_MODEL=openrouter/free\n")
         self.assertEqual(decide(view), {"type": "auction"})
         request = self.http.call_args.args[0]
-        self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
-        payload = json.loads(request.data)
+        self.assertEqual(str(request.url), "https://openrouter.ai/api/v1/chat/completions")
+        payload = json.loads(request.content)
         self.assertEqual(payload["model"], "openrouter/free")
         self.assertNotIn("provider", payload)
         self.assertNotIn("reasoning", payload)
@@ -215,7 +215,7 @@ class LLMBotTests(unittest.TestCase):
         self.assertEqual(self.http.call_count, 4)
         expected = ("reserve", "reserve", "choice", "max_bid")
         for call, field in zip(self.http.call_args_list, expected):
-            payload = json.loads(call.args[0].data)
+            payload = json.loads(call.args[0].content)
             self.assertEqual(payload["provider"]["only"], ["groq"])
             self.assertEqual(payload["reasoning"], {"effort": "low", "exclude": True})
             self.assertEqual(payload["max_tokens"], 2048)
@@ -236,8 +236,7 @@ class LLMBotTests(unittest.TestCase):
                        "request": "PRIVATE_INPUT"}
                 problem = {"message": "Provider returned error", "code": 400,
                            "metadata": {"provider_name": "Groq", "raw": json.dumps(raw) if as_text else raw}}
-                body = io.BytesIO(json.dumps({"error": problem}).encode())
-                self.http.side_effect = HTTPError("https://example.test", 400, "Bad Request", {}, body)
+                self.http.return_value = httpx.Response(400, json={"error": problem})
                 with self.assertLogs("monopoly.llm", "ERROR") as logs:
                     self.assertEqual(self.bot.choose_action(self.game), {"type": "buy"})
                 line = logs.output[0]
@@ -276,7 +275,7 @@ class LLMBotTests(unittest.TestCase):
         ]:
             with self.subTest(raw=raw):
                 problem = {"code": 400, "message": "Provider returned error", "metadata": {"raw": raw}}
-                self.http.return_value = io.BytesIO(json.dumps({"error": problem}).encode())
+                self.http.return_value = httpx.Response(200, json={"error": problem})
                 report = {}
                 with self.assertLogs("monopoly.llm", "ERROR") as logs:
                     self.assertIsNone(decide(observe(self.game), report=report))
@@ -287,6 +286,36 @@ class LLMBotTests(unittest.TestCase):
         self.env_file.write_text("OPENROUTER_URL=http://example.test/")
         with self.assertLogs("monopoly.llm", level="ERROR"):
             self.assertIsNone(decide(observe(self.game)))
+        self.http.assert_not_called()
+
+    def test_base_url_and_legacy_endpoint_resolve_to_one_chat_path(self):
+        for suffix in ("", "/", "/chat/completions", "/chat/completions/"):
+            with self.subTest(suffix=suffix):
+                self.env_file.write_text("OPENROUTER_URL=https://example.test/api/v1" + suffix)
+                self.http.return_value = response(content='{"choice":0}')
+                self.assertEqual(decide(observe(self.game)), {"type": "buy"})
+                request = self.http.call_args.args[0]
+                self.assertEqual(str(request.url), "https://example.test/api/v1/chat/completions")
+                self.assertEqual(request.method, "POST")
+
+    def test_bad_port_or_redirect_does_not_send_key_to_another_host(self):
+        self.env_file.write_text("OPENROUTER_URL=https://example.test:BAD")
+        with self.assertLogs("monopoly.llm", "ERROR"):
+            self.assertIsNone(decide(observe(self.game)))
+        self.http.assert_not_called()
+        self.env_file.write_text("OPENROUTER_URL=https://example.test/api/v1")
+        self.http.return_value = httpx.Response(307, headers={"Location": "https://other.test/"})
+        with self.assertLogs("monopoly.llm", "ERROR"):
+            self.assertIsNone(decide(observe(self.game)))
+        self.http.assert_called_once()
+
+    def test_missing_sdk_uses_local_bot(self):
+        with patch.dict("sys.modules", {"openai": None}), self.assertLogs("monopoly.llm", "ERROR") as events:
+            self.assertEqual(bot_step(self.game), {"type": "buy"})
+        self.assertIn("requirements.txt", self.bot.strategy.last_diagnostic["error"])
+        self.assertIn("Python ", " ".join(events.output))
+        self.assertIn("openai", " ".join(events.output))
+        self.assertEqual(self.bot.strategy.requests_used, 0)
         self.http.assert_not_called()
 
     def test_public_view_and_rent_risk(self):
@@ -345,7 +374,7 @@ class LLMBotTests(unittest.TestCase):
         self.assertNotIn("тайм-аут", output.lower())
         self.assertEqual(self.game.phase, "auction")
         request = self.http.call_args.args[0]
-        payload = json.loads(request.data)
+        payload = json.loads(request.content)
         content = payload["messages"][1]["content"]
         summary = json.loads(content)
         self.assertEqual(summary["price"], view["lot"]["price"])
@@ -355,8 +384,23 @@ class LLMBotTests(unittest.TestCase):
         self.assertNotIn("owned_streets", summary)
         self.assertLess(len(content), len(json.dumps(view)))
         self.assertNotIn("tools", payload)
-        self.assertNotIn(b"test-key", request.data)
+        self.assertNotIn(b"test-key", request.content)
         self.assertEqual(self.bot.strategy.fallback_count, 0)
+
+    def test_tools_can_be_enabled_from_env_for_a_browser_game(self):
+        self.env_file.write_text("OPENROUTER_USE_TOOLS=true")
+        self.http.side_effect = [response(content='{"reserve":50}'), call_tool("get_board_state"),
+                                 response(content='{"choice":0}')]
+        _, game = self.new_game()
+        game.active, game.phase = 1, "buy"
+        game.actor.pos, game.actor.cash = 11, 240
+        self.assertEqual(bot_step(game), {"type": "buy"})
+        _, first, second = [json.loads(c.args[0].content) for c in self.http.call_args_list]
+        self.assertEqual([t["function"]["name"] for t in first["tools"]],
+                         ["rent_risk", "analyze_opponent", "get_board_state"])
+        self.assertEqual(json.loads(first["messages"][-1]["content"])["rival_cash"], {"0": START_CASH})
+        self.assertEqual(len(json.loads(second["messages"][-1]["content"])["tiles"]), len(BOARD))
+        self.assertEqual(game.players[1].strategy.requests_used, 3)
 
     def test_tool_result_and_fresh_history(self):
         self.bot.strategy.use_tools = True
@@ -368,7 +412,7 @@ class LLMBotTests(unittest.TestCase):
         self.assertEqual(self.game.owners[11], 1)
         self.assertEqual(self.bot.cash, 100)
         self.assertEqual(decide(view, True), {"type": "auction"})
-        first, second, third = [json.loads(c.args[0].data) for c in self.http.call_args_list]
+        first, second, third = [json.loads(c.args[0].content) for c in self.http.call_args_list]
         self.assertEqual(first["tools"][0]["function"]["name"], "rent_risk")
         result = second["messages"][-1]
         self.assertEqual(result["role"], "tool")
@@ -396,14 +440,14 @@ class LLMBotTests(unittest.TestCase):
         def limited(*args, **kwargs):
             body = {"error": {"message": "Daily limit hit\nBearer test-key",
                               "metadata": {"raw": "private provider data"}}}
-            raise HTTPError("https://example.test", 429, "Rate limit", {"Retry-After": "42"},
-                            io.BytesIO(json.dumps(body).encode()))
+            return httpx.Response(429, headers={"Retry-After": "42"}, json=body)
 
         self.http.side_effect = limited
         with self.assertLogs("monopoly.llm", "ERROR") as events:
             for _ in range(2):
                 self.assertIsNone(decide(observe(self.game)))
         self.assertEqual(len(events.output), 2)
+        self.assertEqual(self.http.call_count, 2)  # Без неучтённых повторов SDK.
         for line in events.output:
             for expected in ("HTTP 429", "Daily limit hit", "42 с", "клетка 11"):
                 self.assertIn(expected, line)
@@ -413,12 +457,13 @@ class LLMBotTests(unittest.TestCase):
     def test_timeout_and_network_errors(self):
         self.env_file.write_text("OPENROUTER_TIMEOUT=17")
         for reason, expected in [(TimeoutError(), "Тайм-аут 17 с"),
-                                 (URLError(socket.gaierror()), "DNS"),
-                                 (URLError(ssl.SSLCertVerificationError()), "сертификат TLS")]:
+                                 (httpx.ReadTimeout("timeout"), "Тайм-аут 17 с"),
+                                 (socket.gaierror(), "DNS"),
+                                 (ssl.SSLCertVerificationError(), "сертификат TLS")]:
             with self.subTest(reason=reason), self.assertLogs("monopoly.llm", "ERROR") as events:
                 self.http.side_effect = reason
                 self.assertIsNone(decide(observe(self.game)))
-                self.assertEqual(self.http.call_args.kwargs["timeout"], 17)
+                self.assertEqual(self.http.call_args.args[0].extensions["timeout"]["read"], 17)
                 self.assertIn(expected, events.output[0])
 
     def test_response_errors_identify_the_stage(self):
@@ -427,12 +472,14 @@ class LLMBotTests(unittest.TestCase):
             (b'{"error":{"code":401,"message":"invalid"}}', "код API 401"),
             (b'{"choices":[{"error":{"code":402}}]}', "код API 402"),
             (b'{"choices":[]}', "choices[0]"),
+            (b'{"choices":[null]}', "choices[0]"),
+            (b'{"choices":[{"message":"wrong"}]}', "choices[0].message"),
             (b'{"choices":[{"finish_reason":"length"}]}', "лимиту токенов"),
             (b'{"choices":[{"message":{"content":null}}]}', "Пустой ответ модели"),
         ]
         for body, expected in cases:
             with self.subTest(expected=expected), self.assertLogs("monopoly.llm", "ERROR") as events:
-                self.http.return_value = io.BytesIO(body)
+                self.http.return_value = httpx.Response(200, content=body, headers={"Content-Type": "application/json"})
                 self.assertIsNone(decide(observe(self.game)))
                 self.assertIn(expected, events.output[0])
 
@@ -442,7 +489,7 @@ class LLMBotTests(unittest.TestCase):
         for limit in (512, 2048):
             self.env_file.write_text(settings + f"OPENROUTER_MAX_TOKENS={limit}\n")
             self.assertEqual(decide(observe(self.game)), {"type": "buy"})
-            payload = json.loads(self.http.call_args.args[0].data)
+            payload = json.loads(self.http.call_args.args[0].content)
             self.assertEqual(payload["max_tokens"], limit)
             self.assertEqual(payload["reasoning"], {"effort": "low", "exclude": True})
             self.assertNotIn("response_format", payload)
@@ -458,7 +505,7 @@ class LLMBotTests(unittest.TestCase):
         body = {"choices": [{"finish_reason": "length", "message": message}],
                 "usage": {"total_tokens": 1124, "completion_tokens": 1024,
                           "completion_tokens_details": {"reasoning_tokens": 1018}}}
-        self.http.return_value = io.BytesIO(json.dumps(body).encode())
+        self.http.return_value = httpx.Response(200, json=body)
         with self.assertLogs("monopoly.llm", "INFO") as events:
             self.assertEqual(bot_step(self.game), {"type": "auction"})
         report = self.bot.strategy.last_diagnostic
@@ -476,16 +523,16 @@ class LLMBotTests(unittest.TestCase):
             with self.subTest(content=content), self.assertLogs("monopoly.llm", "ERROR") as logs:
                 body = {"choices": [{"finish_reason": "length",
                                      "message": {"content": content, "reasoning": '{"choice":1}'}}]}
-                self.http.return_value = io.BytesIO(json.dumps(body).encode())
+                self.http.return_value = httpx.Response(200, json=body)
                 self.assertEqual(self.bot.choose_action(self.game), {"type": "buy"})
                 self.assertIn("max_tokens=1024", logs.output[0])
                 self.assertEqual(self.http.call_count, index)
                 self.assertEqual(self.bot.strategy.failed_requests, index)
 
     def test_truncated_tool_never_triggers_a_second_request(self):
-        body = json.load(call_tool())
+        body = call_tool().json()
         body["choices"][0]["finish_reason"] = "length"
-        self.http.return_value = io.BytesIO(json.dumps(body).encode())
+        self.http.return_value = httpx.Response(200, json=body)
         with self.assertLogs("monopoly.llm", "ERROR"):
             self.assertIsNone(decide(observe(self.game), use_tools=True))
         self.http.assert_called_once()
@@ -522,7 +569,7 @@ class LLMBotTests(unittest.TestCase):
 
         self.assertNotIn("llm", advance(1))
         sessions[ident].game.players[1].cash = BOARD[11].price + 100
-        self.http.return_value = io.BytesIO(b'{"error":{"code":401,"message":"private test-key"}}')
+        self.http.return_value = httpx.Response(200, json={"error": {"code": 401, "message": "private test-key"}})
         with self.assertLogs("monopoly.llm", "INFO") as events:
             result = advance(2)
         self.assertIn("Локальный бот", events.output[-1])
@@ -532,7 +579,7 @@ class LLMBotTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(result))
         self.assertEqual(result, advance(2))
         self.assertEqual(self.http.call_count, 2)
-        payload = json.loads(self.http.call_args.args[0].data)
+        payload = json.loads(self.http.call_args.args[0].content)
         self.assertEqual(json.loads(payload["messages"][1]["content"])["reserve"], 75)
         self.assertEqual(result["llm"]["requests_used"], 2)
         after = handle_api("/api/action", {"game_id": ident, "version": 3, "action": {"type": "roll"}})
@@ -573,6 +620,7 @@ class LLMBotTests(unittest.TestCase):
         self.assertEqual(self.bot.strategy.fallback_count, 0)
 
     def test_budget_counts_timeouts_and_resets_per_bot(self):
+        self.env_file.write_text("OPENROUTER_MAX_REQUESTS=3")
         self.http.side_effect = TimeoutError()
         with self.assertLogs("monopoly.llm", "ERROR"):
             for _ in range(5):
@@ -594,30 +642,33 @@ class LLMBotTests(unittest.TestCase):
         self.http.assert_called_once()
 
     def test_tool_budget_and_token_usage(self):
+        self.env_file.write_text("OPENROUTER_MAX_REQUESTS=3")
         self.bot.strategy.use_tools = True
-        first = json.load(call_tool())
+        first = call_tool().json()
         first["usage"] = {"total_tokens": 133}
-        second = json.load(response(content='{"choice":0}'))
+        second = response(content='{"choice":0}').json()
         second["usage"] = {"total_tokens": 230}
-        self.http.side_effect = [io.BytesIO(json.dumps(r).encode()) for r in (first, second, second)]
+        self.http.side_effect = [httpx.Response(200, json=r) for r in (first, second, second)]
         self.bot.choose_action(self.game)
         self.assertEqual(self.bot.strategy.last_diagnostic["tokens"], 363)
         self.assertEqual(self.bot.strategy.requests_used, 2)
         self.bot.choose_action(self.game)
-        payload = json.loads(self.http.call_args.args[0].data)
+        payload = json.loads(self.http.call_args.args[0].content)
         self.assertNotIn("tools", payload)
         self.assertIn("bad_rolls", json.loads(payload["messages"][1]["content"]))
         self.bot.choose_action(self.game)
         self.assertEqual(self.http.call_count, 3)
         self.assertEqual(self.bot.strategy.requests_used, 3)
 
-    def test_check_command_still_exercises_model(self):
-        from bots.llm.check import main
+    def test_purchase_through_sdk_respects_disabled_requests(self):
         self.http.return_value = response(content='{"choice":0}')
-        self.assertEqual(main(), 0)
+        self.assertEqual(self.bot.choose_action(self.game), {"type": "buy"})
+        self.assertEqual(self.bot.strategy.requests_used, 1)
+        self.assertEqual(self.bot.strategy.fallback_count, 0)
         self.http.assert_called_once()
         self.env_file.write_text("OPENROUTER_MAX_REQUESTS=0")
-        self.assertEqual(main(), 1)
+        self.bot.choose_action(self.game)
+        self.assertIn("лимит", self.bot.strategy.last_diagnostic["skipped"])
         self.http.assert_called_once()
 
     def test_local_purchase_is_logged_separately_from_failure(self):

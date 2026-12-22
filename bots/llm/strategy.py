@@ -1,6 +1,45 @@
 """Публичные сводки и варианты действий, допустимые в текущем состоянии движка."""
 
+from bots.llm.tools import rent_risk, liquidity_forecast, acquisition_outlook
 from engine import BOARD, GROUPS, ROUND_LIMIT, STATIONS, UTILITIES
+
+
+def purchase_summary(view: dict, use_tools: bool = False) -> dict:
+    """Короткая сводка покупки. Для analyze_opponent нужны номера соперников."""
+    lot = view["lot"]
+    me = view["me"]
+    if lot["kind"] == "lot":
+        group = [s for s in view["owned_streets"] if s["group"] == lot["group"]]
+    else:
+        group = [s for s in view["other_properties"] if s["kind"] == lot["kind"]]
+
+    players = [p for p in view["players"] if not p["out"]]
+    cash = next(p["cash"] for p in players if p["id"] == me)
+    rivals = {p["id"]: p["cash"] for p in players if p["id"] != me}
+    summary = {
+        "round": view["round"],
+        "kind": lot["kind"],
+        "price": lot["price"],
+        "cash_after": cash - lot["price"],
+        "mine_in_set": sum(s["owner"] == me for s in group),
+        "rival_max_in_set": max((sum(s["owner"] == p["id"] for s in group)
+                                 for p in players if p["id"] != me), default=0),
+        "rival_cash": rivals if use_tools else list(rivals.values()),
+    }
+    if "reserve" in view:
+        summary["reserve"] = view["reserve"]
+        summary["cash_margin"] = summary["cash_after"] - view["reserve"]
+    if lot["kind"] == "lot" and lot["group_lots"]:
+        size = len(lot["group_lots"])
+        summary.update(set_size=size, rent=lot["base_rent"], house=lot["build_cost"],
+                       completes_district=summary["mine_in_set"] == size - 1,
+                       blocks_district=summary["rival_max_in_set"] == size - 1)
+    # Дешёвый расчёт выполняем всегда; отдельный вызов инструмента не нужен.
+    summary["bad_rolls"] = rent_risk(view)["bad_rolls"]
+    if view.get("extended_tools"):
+        summary["liquidity"] = liquidity_forecast(view)
+        summary["acquisition"] = acquisition_outlook(view)
+    return summary
 
 
 def _set(lot):
@@ -40,7 +79,11 @@ def strategy_view(game, reserve):
     player = game.actor
     view = {
         "round": game.round, "phase": game.phase, "me": player.id, "cash": player.cash,
-        "reserve": reserve, "rival_cash": {p.id: p.cash for p in game.players if not p.out and p != player},
+        "reserve": reserve, "position": player.pos, "jail": player.jail,
+        "round_limit": ROUND_LIMIT,
+        "my_assets": _assets(game, player),
+        "rivals": [_assets(game, p) for p in game.players if not p.out and p != player],
+        "rival_cash": {p.id: p.cash for p in game.players if not p.out and p != player},
     }
     if game.phase == "auction":
         auction = game.auction

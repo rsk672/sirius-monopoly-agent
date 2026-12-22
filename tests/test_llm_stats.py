@@ -1,12 +1,12 @@
 import io
-import json
 import os
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.error import HTTPError
+
+import httpx
 
 from bots.bots import BotConfig
 from engine import Game, Player
@@ -16,7 +16,7 @@ from tournament import run_tournament, standings
 
 
 def response(**message):
-    return io.BytesIO(json.dumps({"choices": [{"message": message}]}).encode())
+    return httpx.Response(200, json={"choices": [{"message": message}]})
 
 
 class LLMStatsTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class LLMStatsTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, OPENROUTER_API_KEY="test-key",
                                      OPENROUTER_MAX_REQUESTS="100", clear=True))
         self.enterContext(patch("bots.llm.agent.ENV_FILE", Path(self.enterContext(TemporaryDirectory())) / ".env"))
-        self.http = self.enterContext(patch("bots.llm.agent.urlopen"))
+        self.http = self.enterContext(patch.object(httpx.HTTPTransport, "handle_request"))
         self.stdout = self.enterContext(redirect_stdout(io.StringIO()))
 
     def new(self, **params):
@@ -38,7 +38,7 @@ class LLMStatsTests(unittest.TestCase):
             response(content='{"reserve":50}'),
             response(content=None, tool_calls=[{"id": "risk", "type": "function",
                                                 "function": {"name": "rent_risk", "arguments": "{}"}}]),
-            HTTPError("https://example.test", 400, "Bad request", {}, io.BytesIO(b'{}')),
+            httpx.Response(400, json={}),
         ]
         initial, game = self.new(bot_params={"use_tools": True})
         self.assertNotIn("llm", initial["players"][0])

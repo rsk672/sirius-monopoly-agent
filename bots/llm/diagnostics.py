@@ -4,8 +4,6 @@ import logging
 import re
 import socket
 import ssl
-from http.client import HTTPException
-from urllib.error import URLError
 
 
 log = logging.getLogger("monopoly.llm")
@@ -25,15 +23,16 @@ class ModelError(Exception):
         self.detail = detail
 
 
-def safe_text(value, key):
-    """Не печатаем заголовки, многострочный текст или ключи из сообщений сервиса."""
+def safe_text(value, key=""):
+    """Редактируем секрет из диагностической строки, ограничиваем её длину."""
     if not isinstance(value, str):
         return ""
+    text = value
     if key:
-        value = value.replace(key, "***")
-    value = re.sub(r"(?i)\b(?:bearer\s+|sk-)[^\s,]+", "***", value)
-    value = " ".join(value.split())
-    return "".join(c for c in value if c.isprintable())[:300]
+        text = text.replace(str(key), "[REDACTED]")
+    text = re.sub(r"(?i)bearer\s+[^\s,;]+", "Bearer [REDACTED]", text)
+    text = re.sub(r"\b(?:sk-or-v1-|sk-|gsk_)[a-zA-Z0-9_-]+", "[REDACTED]", text)
+    return text.replace("\r", " ").replace("\n", " ")[:500]
 
 
 HINTS = {
@@ -113,22 +112,18 @@ def api_error(error, status=200, retry=None):
     return ModelError(f"{label}. {hint}", detail)
 
 
-def http_error(error):
-    # Не выводим HTML прокси, заголовки, metadata.raw или исходный запрос.
-    try:
-        body = json.loads(error.read(65536))
-    except (OSError, HTTPException, ValueError):
-        body = {}
-    finally:
-        error.close()
-    problem = body.get("error", body) if isinstance(body, dict) else {}
-    return api_error(problem, error.code, (error.headers or {}).get("Retry-After"))
+def timeout_error(timeout):
+    return ModelError(f"Тайм-аут {timeout} с. Можно увеличить OPENROUTER_TIMEOUT в .env.")
 
 
 def network_error(error, timeout):
-    cause = error.reason if isinstance(error, URLError) else error
+    # SDK и httpx оборачивают системные исключения. Из сообщений об ошибках
+    # подключения не выводим адреса прокси, заголовки и прочие детали запроса.
+    cause = error
+    while cause.__cause__ is not None:
+        cause = cause.__cause__
     if isinstance(cause, TimeoutError) or str(cause).lower() == "timed out":
-        return ModelError(f"Тайм-аут {timeout} с. Можно увеличить OPENROUTER_TIMEOUT в .env.")
+        return timeout_error(timeout)
     if isinstance(cause, ssl.SSLCertVerificationError):
         return ModelError("Не удалось проверить сертификат TLS. Проверь дату и сертификаты Python.",
                           getattr(cause, "verify_message", ""))
@@ -138,7 +133,6 @@ def network_error(error, timeout):
         return ModelError("DNS не нашёл сервер. Проверь OPENROUTER_URL и подключение к сети.")
     if isinstance(cause, ConnectionRefusedError):
         return ModelError("Сервер отклонил соединение. Проверь адрес и настройки прокси.")
-    if isinstance(cause, (ConnectionResetError, HTTPException)):
+    if isinstance(cause, ConnectionResetError):
         return ModelError(f"Соединение прервано ({type(cause).__name__}).")
-    detail = cause if isinstance(cause, str) else getattr(cause, "strerror", "")
-    return ModelError(f"Сетевая ошибка ({type(error).__name__}).", detail)
+    return ModelError(f"Сетевая ошибка ({type(cause).__name__}).")

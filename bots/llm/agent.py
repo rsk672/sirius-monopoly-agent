@@ -2,34 +2,35 @@
 
 import json
 import os
-from http.client import HTTPException
 from pathlib import Path
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 from time import monotonic
 
-from bots.llm.diagnostics import ModelError, api_error, http_error, log, network_error, safe_text
-from bots.llm.tools import TOOL, purchase_summary, rent_risk
+from bots.llm.diagnostics import ModelError, log, safe_text
+from bots.llm.openrouter import EmptyCompletion, chat, open_client
+from bots.llm.strategy import purchase_summary
+from bots.llm.tools import available_tools, tool_results
 
 
 # Эти значения можно переопределить в bots/llm/.env или в окружении.
 ENV_FILE = Path(__file__).with_name(".env")
 DEFAULTS = {
     "OPENROUTER_API_KEY": "",
-    "OPENROUTER_URL": "https://openrouter.ai/api/v1/chat/completions",
+    "OPENROUTER_URL": "https://openrouter.ai/api/v1",
     "OPENROUTER_MODEL": "openrouter/free",
     "OPENROUTER_PROVIDER": "",
     "OPENROUTER_REASONING": "false",
+    "OPENROUTER_USE_TOOLS": "false",
+    "OPENROUTER_FAST_MODE": "false",
     "OPENROUTER_TIMEOUT": "8",
     "OPENROUTER_MAX_TOKENS": "",
-    "OPENROUTER_MAX_REQUESTS": "3",
+    "OPENROUTER_MAX_REQUESTS": "200",
 }
 
 # Общая стратегия «Мудрого бота» (AnalyzingBot). Для экономии токенов
 # добавляем к ней только правила текущей фазы.
-BASE_PROMPT = """Play Monopoly like AnalyzingBot. Buy aggressively while solvent. Complete your districts
+BASE_PROMPT = """Play Monopoly. Buy aggressively while solvent. Complete your districts
 and block rivals from finishing theirs. Keep a cash buffer for rent and taxes."""
-JSON_INSTRUCTION = """Return only one compact JSON object. Every value must be an unquoted non-negative integer.
+JSON_INSTRUCTION = """The final answer must be one compact JSON object. Every value must be an unquoted non-negative integer.
 Use digits only, no decimals, fractions, exponents, calculations or explanations."""
 PURCHASE_PROMPT = """Prefer buying when cash_after covers reserve. Weigh set completion and blocking
 against bad_rolls (unaffordable street rents after buying, out of 36 rolls).
@@ -62,139 +63,47 @@ COUNTER_PROMPT = """For counter, include both "choice" and an integer "price" in
 For accept or reject, return only "choice"."""
 
 
-class EmptyCompletion(ModelError):
-    """Провайдер сообщил stop, но не прислал ни команды, ни вызова инструмента."""
-
-
 def _settings() -> dict[str, str]:
     """Один снимок настроек на решение, включая возможный второй запрос."""
     settings = DEFAULTS.copy()
+    explicit_limit = False
     try:
         for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
             name, sep, value = line.partition("=")
             name = name.strip()
             if sep and name in settings:
                 settings[name] = value.strip().strip("'\"").strip() or DEFAULTS[name]
+                if name == "OPENROUTER_MAX_REQUESTS" and value.strip():
+                    explicit_limit = True
     except FileNotFoundError:
         pass
     except (OSError, UnicodeError) as error:
         log.warning("Не удалось прочитать bots/llm/.env (%s). Используем окружение.", type(error).__name__)
-    return {name: os.getenv(name, "").strip() or value for name, value in settings.items()}
+    settings = {name: os.getenv(name, "").strip() or value for name, value in settings.items()}
+    if (settings["OPENROUTER_FAST_MODE"].lower() in ("1", "true", "yes") and not explicit_limit
+            and not os.getenv("OPENROUTER_MAX_REQUESTS", "").strip()):
+        settings["OPENROUTER_MAX_REQUESTS"] = "8"
+    return settings
 
 
-def _chat(messages, settings, use_tools, timeout, report):
-    provider = settings["OPENROUTER_PROVIDER"]
-    model = settings["OPENROUTER_MODEL"]
-    groq_oss = provider.lower() == "groq" and model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
-    # У GPT-OSS на Groq минимальный режим — low. Скрытые токены тоже
-    # расходуют max_tokens, поэтому оставляем место для самой команды.
-    reasoning = groq_oss or settings["OPENROUTER_REASONING"].lower() in ("1", "true", "yes")
-    raw = settings["OPENROUTER_MAX_TOKENS"]
-    if raw and (not raw.isdecimal() or len(raw) > 6 or int(raw) == 0):
-        raise ModelError("OPENROUTER_MAX_TOKENS должен быть целым числом от 1 до 999999.")
-    max_tokens = int(raw) if raw else (2048 if reasoning else 128)
-    payload = {"model": model, "messages": messages, "max_tokens": max_tokens}
-    # Groq иногда отклоняет уже сгенерированный ответ GPT-OSS с HTTP 400
-    # (Parsing failed). Задаём формат в промпте и проверяем JSON локально.
-    if not groq_oss:
-        payload["response_format"] = {"type": "json_object"}
-    if reasoning:
-        payload["reasoning"] = {"effort": "low", "exclude": True}
-    if provider:
-        payload["provider"] = {"only": [provider], "allow_fallbacks": False}
-    if use_tools:
-        payload["tools"] = [TOOL]
-        payload["tool_choice"] = "none" if messages[-1]["role"] == "tool" else "auto"
-    # При HTTP 400 полезно видеть реально отправленные параметры, даже если
-    # OpenRouter скрыл причину отказа. Текст сообщений в лог не попадает.
-    report["params"] = (f"response_format={payload.get('response_format', {}).get('type', 'off')} "
-                        f"reasoning={'low' if reasoning else 'off'} tools={use_tools} max_tokens={max_tokens}")
-    request = Request(settings["OPENROUTER_URL"], data=json.dumps(payload, ensure_ascii=False).encode(),
-                      headers={"Content-Type": "application/json"})
-    if request.type != "https" or not request.host:
-        raise ModelError("В OPENROUTER_URL нужен полный HTTPS-адрес.")
-    key = settings["OPENROUTER_API_KEY"]
-    request.add_unredirected_header("Authorization", "Bearer " + key)
-    # Считаем и неуспешные попытки, включая запрос после инструмента.
-    report["requests"] += 1
-    with urlopen(request, timeout=timeout) as response:
-        try:
-            data = json.load(response)
-        except ValueError as error:
-            raise ModelError("Сервер вернул не JSON. Проверь OPENROUTER_URL и прокси.") from error
-
-    if not isinstance(data, dict):
-        raise ModelError("В ответе API ожидался объект JSON.")
-    usage = data.get("usage")
-    if isinstance(usage, dict):
-        details = usage.get("completion_tokens_details")
-        internal = details.get("reasoning_tokens") if isinstance(details, dict) else None
-        if type(internal) is int:
-            report["reasoning_tokens"] = report.get("reasoning_tokens", 0) + internal
-        if type(usage.get("total_tokens")) is int:
-            report["tokens"] = report.get("tokens", 0) + usage["total_tokens"]
-            log.info("OpenRouter · %s · токенов %d%s", report["step"], usage["total_tokens"],
-                     f" · из них на рассуждения {internal}" if type(internal) is int else "")
-    if data.get("error"):
-        raise api_error(data["error"])
-    choices = data.get("choices")
-    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        raise ModelError("В ответе OpenRouter отсутствует choices[0].")
-    choice = choices[0]
-    if choice.get("error"):
-        raise api_error(choice["error"])
-
-    # При автоматическом выборе сохраняем фактическую модель для диагностики.
-    for field in ("model", "provider"):
-        if isinstance(data.get(field), str):
-            report[field] = safe_text(data[field], key)
-    finish = choice.get("finish_reason")
-    if finish == "content_filter":
-        raise ModelError("Ответ заблокирован фильтром провайдера.")
-    message = choice.get("message")
-    if finish == "length":
-        # На границе лимита провайдер иногда успевает вернуть целую команду.
-        # Она пройдёт обычную проверку JSON, цены и доступности хода в _ask.
-        report["token_limit"] = max_tokens
-        if not isinstance(message, dict) or message.get("tool_calls"):
-            raise ModelError("Не получена полная команда.")
-    if not isinstance(message, dict):
-        raise ModelError("Нет объекта choices[0].message в ответе OpenRouter.")
-    if message.get("refusal"):
-        raise ModelError("Модель отказалась выполнить запрос.")
-    content = message.get("content")
-    if isinstance(content, list) and all(
-        isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
-        for part in content
-    ):
-        content = "".join(part["text"] for part in content)
-        message = {**message, "content": content}
-    empty = content is None or (isinstance(content, str) and not content.strip())
-    if empty and not message.get("tool_calls"):
-        detail = f"finish_reason={finish}" if isinstance(finish, str) else ""
-        error = EmptyCompletion if finish == "stop" else ModelError
-        raise error("Пустой ответ модели (message.content).", detail)
-    return message
+def tools_enabled():
+    """Значение по умолчанию для нового бота, в том числе в браузере."""
+    return _settings()["OPENROUTER_USE_TOOLS"].lower() in ("1", "true", "yes")
 
 
-def _tool_id(calls, use_tools):
-    if not use_tools:
-        raise ModelError("Модель запросила инструмент при use_tools=false.")
-    if not isinstance(calls, list) or len(calls) != 1 or not isinstance(calls[0], dict):
-        raise ModelError("Ожидался один вызов инструмента rent_risk.")
-    call = calls[0]
-    function = call.get("function")
-    if not isinstance(function, dict) or call.get("type") != "function" or function.get("name") != "rent_risk":
-        raise ModelError("Модель запросила неизвестный инструмент. Доступен только rent_risk.")
-    if not isinstance(call.get("id"), str) or not call["id"]:
-        raise ModelError("У вызова rent_risk отсутствует идентификатор.")
-    try:
-        args = json.loads(function.get("arguments"))
-    except (ValueError, TypeError) as error:
-        raise ModelError("Аргументы rent_risk не являются JSON.") from error
-    if args != {}:
-        raise ModelError("Инструмент rent_risk не принимает аргументов.")
-    return call["id"]
+def fast_mode_enabled():
+    return _settings()["OPENROUTER_FAST_MODE"].lower() in ("1", "true", "yes")
+
+
+def fast_request_available(requests_used, *, early=False):
+    """No API if disabled or exhausted; reserve two calls for later decisions."""
+    settings = _settings()
+    limit = settings["OPENROUTER_MAX_REQUESTS"]
+    if not limit.isdecimal() or len(limit) > 6 or not settings["OPENROUTER_API_KEY"]:
+        return False
+    # The explicit .env limit remains authoritative; fast mode also imposes
+    # an early-phase budget to avoid wasting every request in the opening.
+    return requests_used < (max(0, int(limit)-min(2, int(limit)//3)) if early else int(limit))
 
 
 def _json_reply(message):
@@ -287,7 +196,7 @@ def _choice(reply, options):
     return action
 
 
-def choose_strategy(view, *, report, requests_used):
+def choose_strategy(view, *, report, requests_used, tool_view=None):
     """Выбираем действие из списка либо предел ставки для всего аукциона."""
     topics = {"auction": "аукцион", "roll": "перед броском", "reply": "ответ на сделку",
               "debt": "погашение долга", "transfer": "переход залога"}
@@ -297,20 +206,24 @@ def choose_strategy(view, *, report, requests_used):
     if phase == "auction":
         report["lot"] = view["lot"]
         return _ask(view, f"{context} · клетка {view['lot']}", report, requests_used,
-                    prompt=AUCTION_PROMPT, validate=lambda reply: _bid(reply, view["cash"]))
+                    prompt=AUCTION_PROMPT, tool_view=tool_view, validate=lambda reply: _bid(reply, view["cash"]))
     if phase in ("reply", "transfer"):
         report["lot"] = view["trade"]["lot"]
     prompt = f"{PHASE_PROMPTS[phase]}\n{CHOICE_PROMPT}"
+    if view.get("fast_mode"):
+        prompt += "\nOption 0 is the trusted Python policy. Deviate only for concrete strategic upside. Compare rent gain, district completion, opponent blocking and liquidity. Never spend the reserve unnecessarily."
     if any("price_range" in option for option in view["options"].values()):
         prompt += "\n" + (TRADE_PROMPT if phase == "roll" else COUNTER_PROMPT)
-    return _ask(view, context, report, requests_used, prompt=prompt,
+    return _ask(view, context, report, requests_used, prompt=prompt, tool_view=tool_view,
                 validate=lambda reply: _choice(reply, view["options"]))
 
 
-def _ask(summary, context, report, requests_used, *, prompt, validate, tool_view=None):
+def _ask(summary, context, report, requests_used, *, prompt, validate, tool_view=None, _retrying_tool_error=False):
     settings = _settings()
     report.pop("token_limit", None)
     report.pop("retried_empty", None)
+    report.pop("tools_used", None)
+    report.pop("retried_tool_error", None)
     key = settings["OPENROUTER_API_KEY"]
     report.update(model=safe_text(settings["OPENROUTER_MODEL"], key),
                   provider=safe_text(settings["OPENROUTER_PROVIDER"], key) or "авто", step="настройки")
@@ -329,53 +242,61 @@ def _ask(summary, context, report, requests_used, *, prompt, validate, tool_view
             log.warning("%s · %s", context, report["error"])
             return None
 
-        # Для инструмента нужны два запроса. При остатке в один сразу передаём риск.
-        use_tools = tool_view is not None and remaining >= 2
-        if tool_view is not None and not use_tools:
+        # Снимок для локальных расчётов не отправляем вместе с краткой сводкой.
+        tools = available_tools(tool_view) if tool_view is not None and remaining >= 2 else []
+        if tools:
+            prompt += "\nUse tools only if needed, each at most once in a single batch. Then give the final JSON."
+        elif tool_view is not None and tool_view["phase"] == "buy":
             summary = purchase_summary(tool_view)
         messages = [
             {"role": "system", "content": f"{BASE_PROMPT}\n{prompt}\n{JSON_INSTRUCTION}"},
             {"role": "user", "content": json.dumps(summary, separators=(",", ":"))},
         ]
-        raw = settings["OPENROUTER_TIMEOUT"]
-        if not raw.isdecimal() or len(raw) > 3 or not 1 <= int(raw) <= 120:
-            raise ModelError("OPENROUTER_TIMEOUT должен быть целым числом от 1 до 120 секунд.")
-        timeout = int(raw)
-        report["step"] = "запрос 1"
-        log.info("%s · запрос к OpenRouter · %s / %s · ключ из %s",
-                 context, report["model"], report["provider"], source)
-        try:
-            message = _chat(messages, settings, use_tools, timeout, report)
-        except EmptyCompletion:
-            # Только для выбора из списка. Одиночная проверка покупки, вызов
-            # инструмента и настройка резерва сохраняют прежний бюджет.
-            if remaining < 2 or not summary.get("options"):
-                raise
-            report["retried_empty"] = True
-            report["step"] = "запрос 2 после пустого ответа"
-            log.warning("%s · пустой ответ (finish_reason=stop) · повторяем один раз", context)
-            messages[0]["content"] += '\nYour final answer must include the selected option number as "choice".'
-            message = _chat(messages, settings, False, timeout, report)
-        if message.get("tool_calls"):
-            report["step"] = "вызов инструмента"
-            tool_id = _tool_id(message["tool_calls"], use_tools)
-            # Сохраняем исходное сообщение с tool_calls и reasoning_details.
-            messages.append(message)
-            messages.append({"role": "tool", "tool_call_id": tool_id,
-                             "content": json.dumps(rent_risk(tool_view))})
-            report["step"] = "запрос 2 после rent_risk"
-            log.info("%s · %s", context, report["step"])
-            message = _chat(messages, settings, use_tools, timeout, report)
+        with open_client(settings) as client:
+            report["step"] = "повтор без инструментов" if _retrying_tool_error else "запрос 1"
+            log.info("%s · запрос к OpenRouter · %s / %s · ключ из %s",
+                     context, report["model"], report["provider"], source)
+            try:
+                message = chat(client, messages, settings, tools, report)
+            except EmptyCompletion:
+                # Только для выбора из списка. Одиночная проверка покупки, вызов
+                # инструмента и настройка резерва сохраняют прежний бюджет.
+                if _retrying_tool_error or remaining < 2 or not summary.get("options"):
+                    raise
+                report["retried_empty"] = True
+                report["step"] = "запрос 2 после пустого ответа"
+                log.warning("%s · пустой ответ (finish_reason=stop) · повторяем один раз", context)
+                messages[0]["content"] += '\nYour final answer must include the selected option number as "choice".'
+                tools = []
+                message = chat(client, messages, settings, tools, report)
             if message.get("tool_calls"):
-                raise ModelError("Модель повторно запросила инструмент вместо решения.")
+                report["step"] = "вызов инструмента"
+                names, results = tool_results(message["tool_calls"], tools, tool_view)
+                # Оригинал сохраняет tool_calls и reasoning_details для продолжения.
+                messages.append(message)
+                messages.extend(results)
+                report["tools_used"] = names
+                report["step"] = "запрос 2 после " + ", ".join(names)
+                log.info("%s · %s", context, report["step"])
+                message = chat(client, messages, settings, tools, report)
+                if message.get("tool_calls"):
+                    raise ModelError("Модель повторно запросила инструмент вместо решения.")
 
         report["step"] = "проверка ответа"
         result = validate(_json_reply(message))
-    except HTTPError as error:
-        failure = http_error(error)
-    except (OSError, HTTPException) as error:
-        failure = network_error(error, timeout)
     except ModelError as error:
+        # Groq can hallucinate an unadvertised `json` tool. In fast mode only,
+        # try one plain JSON request if the first call was rejected and budget remains.
+        if (not _retrying_tool_error and tool_view is not None and tool_view.get("extended_tools")
+                and report["requests"] == 1 and remaining >= 2
+                and str(error).startswith("HTTP 400") and "инструмент" in str(error)):
+            log.warning("%s · провайдер отклонил инструменты · один повтор без tools",context)
+            result = _ask(summary, context, report, requests_used+1,
+                          prompt=prompt.removesuffix("\nUse tools only if needed, each at most once in a single batch. Then give the final JSON."),
+                          validate=validate, tool_view=None, _retrying_tool_error=True)
+            report["retried_tool_error"] = True
+            report["ms"] = round((monotonic() - start) * 1000)
+            return result
         failure = error
         if "token_limit" in report:
             failure = ModelError(f"Ответ обрезан по лимиту токенов (max_tokens={report['token_limit']}).",

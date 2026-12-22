@@ -2,10 +2,11 @@
 
 # Чтобы сменить локальную стратегию, замени этот импорт, сохранив имя LocalBot.
 from bots.analyzing_bot import AnalyzingBot as LocalBot
-from bots.llm.agent import choose_reserve, choose_strategy, decide
+from bots.llm.agent import choose_reserve, choose_strategy, decide, tools_enabled, fast_mode_enabled, fast_request_available
+from bots.llm.fast_policy import PythonPolicy
 from bots.llm.diagnostics import log
 from bots.llm.strategy import response_options, review_summary, roll_options, strategy_view
-from bots.llm.tools import rent_risk
+from bots.llm.tools import rent_risk, liquidity_forecast, acquisition_outlook
 from engine import BOARD, GROUPS, ROUND_LIMIT, Game
 from logs import ReserveLog
 
@@ -23,10 +24,9 @@ def observe(game: Game) -> dict:
     for i, owner in enumerate(game.owners):
         if owner < 0:
             continue
-        owned = {"id": i, "owner": owner, "mortgaged": game.mortgaged[i]}
+        owned = {"id": i, "owner": owner, "mortgaged": game.mortgaged[i], "rent": game.rent(i)}
         if BOARD[i].kind == "lot":
-            streets.append({**owned, "group": BOARD[i].group, "level": game.levels[i],
-                            "rent": game.rent(i)})
+            streets.append({**owned, "group": BOARD[i].group, "level": game.levels[i]})
         else:
             other_properties.append({**owned, "kind": BOARD[i].kind})
 
@@ -34,7 +34,11 @@ def observe(game: Game) -> dict:
         "round": game.round,
         "phase": game.phase,
         "me": game.actor.id,
-        "players": [{"id": p.id, "pos": p.pos, "cash": p.cash, "out": p.out,
+        "active": game.active,
+        "doubles": game.doubles,
+        "stock": game.stock(),
+        "dice": list(game.dice) if game.dice else None,
+        "players": [{"id": p.id, "pos": p.pos, "cash": p.cash, "worth": game.worth(p), "out": p.out,
                      "jail": p.jail} for p in game.players],
         "lot": {"id": pos, "name": tile.name, "kind": tile.kind, "price": tile.price,
                 "group": tile.group, "group_lots": list(GROUPS.get(tile.group, ())),
@@ -48,9 +52,11 @@ def observe(game: Game) -> dict:
 
 
 class LLMBot:
-    def __init__(self, use_tools=False, *, local_reserve=None):
-        self.use_tools = use_tools
+    def __init__(self, use_tools=None, *, local_reserve=None, fast_mode=None):
+        self.use_tools = tools_enabled() if use_tools is None else use_tools
         self.local_reserve = local_reserve
+        self.fast_mode = fast_mode_enabled() if fast_mode is None else fast_mode
+        self._fast_round = None
         self.fallback_bot = None
         self.requests_used = 0
         self.failed_requests = 0
@@ -66,7 +72,7 @@ class LLMBot:
     def _record_requests(self, report):
         self.requests_used += report["requests"]
         # Пустую первую попытку учитываем даже после удачного повтора.
-        if report.get("retried_empty"):
+        if report.get("retried_empty") or report.get("retried_tool_error"):
             self.failed_requests += 1
         if report["requests"] and "error" in report:
             self.failed_requests += 1
@@ -93,6 +99,11 @@ class LLMBot:
         if self.fallback_bot is not None:
             return
         self._starting_cash = player.cash
+        if self.fast_mode:
+            self.local_reserve = DEFAULT_RESERVE if self.local_reserve is None else self.local_reserve
+            self.fallback_bot = PythonPolicy(reserve=self.local_reserve)
+            self._log_reserve(game, player, "fast · локальный резерв")
+            return
         self.local_reserve, source = self._opening_reserve(game, player)
         self.fallback_bot = LocalBot(reserve=self.local_reserve)
         self._log_reserve(game, player, source)
@@ -130,7 +141,8 @@ class LLMBot:
         if options is not None:
             view["options"] = dict(enumerate(options))
         report = {}
-        result = choose_strategy(view, report=report, requests_used=self.requests_used)
+        tool_view = {**observe(game), **view} if self.use_tools else None
+        result = choose_strategy(view, report=report, requests_used=self.requests_used, tool_view=tool_view)
         self._record_requests(report)
         report["requests_used"] = self.requests_used
         self.last_diagnostic = report
@@ -199,6 +211,8 @@ class LLMBot:
         # Поддерживаем и игры, созданные напрямую через Game(...).
         if self.fallback_bot is None:
             self.start_game(game, game.actor)
+        if self.fast_mode:
+            return self._fast_action(game)
         if game.phase == "buy":
             return self._purchase(game)
         if game.phase == "roll":
@@ -217,6 +231,72 @@ class LLMBot:
         if report and ("skipped" in report or "error" in report):
             log.info("Раунд %d · игрок %d · %s · %s · локальное решение %s", game.round,
                      game.actor.id, report["topic"], report.get("skipped") or report["error"], action["type"])
+        return action
+
+    def _fast_action(self, game):
+        """Local-first play: API only for ambiguous, pre-screened investments."""
+        # Local proposal may update trade memory. Restore it if LLM selects another lot.
+        prior_rounds = self.fallback_bot.offer_rounds.copy() if game.phase == "roll" else {}
+        local = self.fallback_bot.choose_action(game)
+        if game.phase not in ("buy", "roll"):
+            return local
+        if not fast_request_available(self.requests_used, early=game.round < 18):
+            return local
+        if game.phase == "buy":
+            p, tile = game.actor, BOARD[game.actor.pos]
+            if local["type"] != "buy" or "buy" not in game.actions():
+                return local
+            remaining = p.cash - tile.price
+            if (self.fallback_bot._completes_monopoly(game,p,p.pos)
+                    or self.fallback_bot._blocks_opponent_monopoly(game,p,p.pos)):
+                return local
+            view = observe(game)
+            view.update(reserve=self.local_reserve, extended_tools=True)
+            risk = liquidity_forecast(view)
+            if remaining >= 200 and risk["shortfall_rolls"] == 0:
+                return local
+            report = {}
+            action = decide(view,self.use_tools,report=report,requests_used=self.requests_used)
+            self._record_requests(report)
+            self.last_diagnostic=report
+            report["requests_used"]=self.requests_used
+            if action in ({"type":"buy"},{"type":"auction"}): return action
+            if "error" in report: self.fallback_count += 1
+            return local
+        if self._fast_round == game.round:
+            return local
+        options = self.fallback_bot.strategic_options(game,local)
+        if not options:
+            return local
+        self._fast_round=game.round
+        view=strategy_view(game,self.fallback_bot._reserve(game,game.actor))
+        view.update(fast_mode=True, options=dict(enumerate(options)))
+        snapshot={**observe(game),**view,"extended_tools":True}
+        # Compute tools locally; no second HTTP request is needed for these figures.
+        for index,opt in view["options"].items():
+            spend=opt.get("cost",opt.get("default_price",0))
+            opt["liquidity"]=liquidity_forecast(snapshot,spend=spend)
+            if opt["type"]=="offer":
+                opt["acquisition"]=acquisition_outlook(snapshot,choice=index)
+        tool_view=snapshot if self.use_tools else None
+        report={}
+        action=choose_strategy(view,report=report,requests_used=self.requests_used,tool_view=tool_view)
+        self._record_requests(report)
+        report["requests_used"]=self.requests_used
+        self.last_diagnostic=report
+        if "error" in report: self.fallback_count+=1
+        if action is None: return local
+        if action.get("type")=="offer":
+            lot=action.get("lot")
+            if type(lot) is not int or lot not in game.sale_lots(game.actor): return local
+            if lot != local.get("lot"):
+                # Preserve clearing on a new turn, but undo the unexecuted local offer.
+                self.fallback_bot._offered.discard(local.get("lot"))
+                key=(local.get("lot"),game.owners[local["lot"]])
+                if key in prior_rounds: self.fallback_bot.offer_rounds[key]=prior_rounds[key]
+                else: self.fallback_bot.offer_rounds.pop(key,None)
+            self.fallback_bot._offered.add(lot)
+            self.fallback_bot.offer_rounds[(lot,game.owners[lot])]=game.round
         return action
 
     def _purchase(self, game):

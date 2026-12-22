@@ -1,11 +1,11 @@
-import io
 import json
 import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.error import HTTPError
+
+import httpx
 
 from bots.bots import BotConfig, bot_step, prepare_bots
 from bots.llm.agent import BASE_PROMPT
@@ -14,13 +14,22 @@ from engine import BOARD, Game, Player
 
 def response(**reply):
     data = {"choices": [{"message": {"content": json.dumps(reply)}}]}
-    return io.BytesIO(json.dumps(data).encode())
+    return httpx.Response(200, json=data)
+
+
+def tools_response(*calls):
+    message = {"role": "assistant", "content": None, "tool_calls": [
+        {"id": f"call-{i}", "type": "function",
+         "function": {"name": name, "arguments": json.dumps(args)}}
+        for i, (name, args) in enumerate(calls)
+    ]}
+    return httpx.Response(200, json={"choices": [{"finish_reason": "tool_calls", "message": message}]})
 
 
 def stopped(content=None, tokens=12):
     message = {"content": content, "reasoning": "PRIVATE_MODEL_OUTPUT"}
     data = {"choices": [{"message": message, "finish_reason": "stop"}], "usage": {"total_tokens": tokens}}
-    return io.BytesIO(json.dumps(data).encode())
+    return httpx.Response(200, json=data)
 
 
 class StrategyTests(unittest.TestCase):
@@ -28,7 +37,7 @@ class StrategyTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, OPENROUTER_API_KEY="test-key",
                                      OPENROUTER_MAX_REQUESTS="100", clear=True))
         self.enterContext(patch("bots.llm.agent.ENV_FILE", Path(self.enterContext(TemporaryDirectory())) / ".env"))
-        self.http = self.enterContext(patch("bots.llm.agent.urlopen"))
+        self.http = self.enterContext(patch.object(httpx.HTTPTransport, "handle_request"))
         self.human = Player(0, "HiddenName")
         self.bot = BotConfig("LLM", "llm", {"local_reserve": 75, "use_tools": True}).create(1, 42)
         self.game = Game([self.human, self.bot])
@@ -36,13 +45,118 @@ class StrategyTests(unittest.TestCase):
         prepare_bots(self.game)
 
     def view(self):
-        payload = json.loads(self.http.call_args.args[0].data)
-        self.assertNotIn("tools", payload)
+        payload = json.loads(self.http.call_args.args[0].content)
         self.assertTrue(payload["messages"][0]["content"].startswith(BASE_PROMPT))
         content = payload["messages"][1]["content"]
         for hidden in ("HiddenName", "test-key", "seed", "rng", "strategy"):
             self.assertNotIn(hidden, content)
-        return json.loads(content)
+        view = json.loads(content)
+        if "phase" in view:
+            self.assertNotIn("players", view)
+            self.assertIn("get_board_state", [t["function"]["name"] for t in payload["tools"]])
+        else:
+            self.assertNotIn("tools", payload)  # Пересмотр резерва.
+        return view
+
+    def test_roll_tools_share_one_followup_and_use_public_position(self):
+        game = self.game
+        game.active = self.bot.id
+        self.bot.cash = 300
+        for lot in (1, 3, 11, 13):
+            game.owners[lot] = self.bot.id
+        for lot in (5, 14, 37, 39):
+            game.owners[lot] = self.human.id
+        game.mortgaged[5] = True
+        game.levels[37] = 1
+        self.human.pos = 7
+        self.http.side_effect = [
+            tools_response(("calculate_roi", {}), ("analyze_opponent", {"player_id": 0}),
+                           ("evaluate_trade", {"choice": 3, "price": 150}), ("get_board_state", {})),
+            response(choice=2),
+        ]
+        self.assertEqual(bot_step(game), {"type": "build", "lot": 3})
+        first, followup = [json.loads(c.args[0].content) for c in self.http.call_args_list]
+        self.assertEqual(first["tool_choice"], "auto")
+        self.assertEqual(followup["tool_choice"], "none")
+        self.assertNotIn("tiles", first["messages"][-1]["content"])
+        self.assertNotIn("HiddenName", str(followup))
+        self.assertNotIn("test-key", str(followup))
+        for hidden in ("seed", "rng", "strategy", "bankruptcies", "events"):
+            self.assertNotIn(hidden, str(followup))
+        schemas = [t["function"] for t in first["tools"]]
+        self.assertEqual([s["name"] for s in schemas], self.strategy.last_diagnostic["tools_used"])
+        self.assertTrue(all(s["description"] and not s["parameters"]["additionalProperties"] for s in schemas))
+        replies = [m for m in followup["messages"] if m["role"] == "tool"]
+        self.assertEqual([m["tool_call_id"] for m in replies], [f"call-{i}" for i in range(4)])
+        roi, rival, deal, board = [json.loads(m["content"]) for m in replies]
+        self.assertEqual(roi["builds"][0]["rent_gain"], 6)
+        self.assertEqual(roi["builds"][0]["visits_to_break_even"], 9)
+        self.assertEqual(roi["builds"][1]["gain_pct_per_visit"], 24)
+        self.assertEqual(rival["worth"], game.worth(self.human))
+        self.assertEqual(rival["districts"], [7])
+        self.assertEqual(rival["mortgaged"], [5])
+        self.assertEqual(deal["lot"], 14)
+        self.assertEqual(deal["my_value_gain"], 10)
+        self.assertEqual(deal["my_cash_after"], 150)
+        self.assertTrue(deal["buyer_completes_set"])
+        self.assertEqual(len(board["tiles"]), len(BOARD))
+        self.assertEqual(board["players"][0]["pos"], 7)
+        self.assertEqual(board["stock"]["houses"], 31)
+        before = dict(zip(board["columns"], board["tiles"][3]))
+        self.assertEqual((before["owner"], before["level"], before["rent"]), (1, 0, 8))
+        self.assertEqual(game.levels[3], 1)
+        self.assertIsNone(game.trade)
+        self.assertEqual((self.strategy.requests_used, self.strategy.failed_requests), (2, 0))
+
+    def test_trade_tool_checks_counter_without_changing_offer(self):
+        self.human.cash = 90
+        self.game.owners[1] = self.bot.id
+        self.game.mortgaged[1] = True
+        self.assertTrue(self.game.apply({"type": "offer", "price": 45, "lot": 1}))
+        self.http.side_effect = [tools_response(("evaluate_trade", {"choice": 2, "price": 80})),
+                                 response(choice=1)]
+        self.assertEqual(bot_step(self.game), {"type": "reject"})
+        payload = json.loads(self.http.call_args.args[0].content)
+        deal = json.loads(payload["messages"][-1]["content"])
+        self.assertEqual((deal["seller"], deal["buyer"], deal["interest"]), (1, 0, 3))
+        self.assertEqual(deal["my_cash_after"], self.bot.cash + 80)
+        self.assertEqual(deal["my_value_gain"], 50)
+        self.assertEqual(self.game.owners[1], self.bot.id)
+
+    def test_invalid_tool_calls_fail_locally_without_spending_another_request(self):
+        self.game.active = self.bot.id
+        self.game.owners[1], self.game.owners[3] = 0, 1
+        for name, args in [("analyze_opponent", {"player_id": True}),
+                           ("analyze_opponent", {"player_id": self.bot.id}),
+                           ("get_board_state", {"seed": 1}), ("calculate_roi", {}),
+                           ("evaluate_trade", {"choice": 0}), ("evaluate_trade", {"choice": 1, "price": 9999}),
+                           ("evaluate_trade", {"choice": 1.0}), ("rent_risk", {})]:
+            with self.subTest(name=name, args=args), self.assertLogs("monopoly.llm", "ERROR"):
+                # Начинаем новый период планирования с той же позицией.
+                self.game.round += 10
+                self.http.return_value = tools_response((name, args))
+                self.bot.choose_action(self.game)
+                self.assertEqual(self.strategy.last_diagnostic["step"], "вызов инструмента")
+                self.http.assert_called_once()
+                self.http.reset_mock()
+
+    def test_retry_after_empty_stop_cannot_trigger_third_request(self):
+        self.start_groq_debt()
+        self.http.side_effect = [stopped(), tools_response(("get_board_state", {}))]
+        with self.assertLogs("monopoly.llm", "ERROR"):
+            self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 1})
+        retry = json.loads(self.http.call_args.args[0].content)
+        self.assertNotIn("tools", retry)
+        self.assertEqual(self.http.call_count, 2)
+        self.assertEqual(self.strategy.failed_requests, 2)
+
+    def test_last_request_never_advertises_tools(self):
+        os.environ["OPENROUTER_MAX_REQUESTS"] = "1"
+        self.http.return_value = response(max_bid=0)
+        self.auction()
+        self.assertEqual(bot_step(self.game), {"type": "pass"})
+        self.assertNotIn("tools", json.loads(self.http.call_args.args[0].content))
+        self.http.assert_called_once()
 
     def auction(self):
         self.game.active = 0
@@ -166,7 +280,7 @@ class StrategyTests(unittest.TestCase):
         self.assertTrue(self.game.apply({"type": "offer", "lot": 1, "price": 70}))
         self.http.return_value = response(choice=1, price=0)
         self.assertEqual(bot_step(self.game), {"type": "reject"})
-        payload = json.loads(self.http.call_args.args[0].data)
+        payload = json.loads(self.http.call_args.args[0].content)
         self.assertNotIn("response_format", payload)
         self.assertIn("price_range", payload["messages"][0]["content"])
         self.assertEqual(self.strategy.failed_requests, 0)
@@ -183,7 +297,7 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(bot_step(game), {"type": "build", "lot": 1})
         self.assertEqual(self.bot.cash, cash - BOARD[1].build)
         self.assertTrue(any("price_range" in item for item in self.view()["options"].values()))
-        payload = json.loads(self.http.call_args.args[0].data)
+        payload = json.loads(self.http.call_args.args[0].content)
         self.assertNotIn("response_format", payload)
         self.assertIn("price_range", payload["messages"][0]["content"])
         self.assertEqual(self.strategy.failed_requests, 0)
@@ -254,7 +368,7 @@ class StrategyTests(unittest.TestCase):
         view = self.view()
         self.assertEqual(view["shortfall"], 50)
         self.assertEqual(view["options"]["1"]["set_size"], 2)
-        payload = json.loads(self.http.call_args.args[0].data)
+        payload = json.loads(self.http.call_args.args[0].content)
         self.assertNotIn("response_format", payload)
         prompt = payload["messages"][0]["content"]
         self.assertIn("lost_rent", prompt)
@@ -269,7 +383,7 @@ class StrategyTests(unittest.TestCase):
         self.http.side_effect = [stopped(), stopped('{"choice":1}', tokens=25)]
         with self.assertLogs("monopoly.llm", "INFO") as logs:
             self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 3})
-        first, retry = [json.loads(c.args[0].data) for c in self.http.call_args_list]
+        first, retry = [json.loads(c.args[0].content) for c in self.http.call_args_list]
         self.assertEqual(first["messages"][1], retry["messages"][1])
         self.assertNotEqual(first["messages"][0], retry["messages"][0])
         self.assertNotIn("PRIVATE_MODEL_OUTPUT", str(retry) + str(logs.output))
@@ -308,8 +422,7 @@ class StrategyTests(unittest.TestCase):
         raw = {"error": {"message": "Parsing failed. The model generated output that could not be parsed.",
                          "failed_generation": "PRIVATE_MODEL_OUTPUT"}}
         problem = {"message": "Provider returned error", "metadata": {"raw": json.dumps(raw)}}
-        body = io.BytesIO(json.dumps({"error": problem}).encode())
-        self.http.side_effect = HTTPError("https://example.test", 400, "Bad Request", {}, body)
+        self.http.return_value = httpx.Response(400, json={"error": problem})
         with self.assertLogs("monopoly.llm", "ERROR") as logs:
             self.assertEqual(bot_step(self.game), {"type": "mortgage", "lot": 1})
         self.assertIn("HTTP 400", self.strategy.last_diagnostic["error"])

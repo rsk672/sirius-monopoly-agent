@@ -441,7 +441,7 @@ class AnalyzingBot:
                     return {"type": "counter", "price": target}
             return {"type": "reject"}
 
-        limit = min(game.trade_limit(player, lot))
+        limit = game.trade_limit(player, lot)
         # Мы — покупатель, продавец ответил встречной ценой.
         we_complete = completes(player.id)
         block = self._blocks_opponent_monopoly(game, player, lot)

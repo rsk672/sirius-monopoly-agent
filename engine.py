@@ -172,6 +172,7 @@ class Game:
         self.phase = "roll"
         self.built = False
         self.trade_count = 0
+        self.trade_history = []  # public, bounded negotiation history, also in tournaments
         self.dice = self.last_move = self.auction = self.trade = None
         self.last_card = None
         self.winner_ids = []
@@ -180,6 +181,7 @@ class Game:
         self.events = []
         self.event_count = 0
         self.logger = logger
+        self.sent_trades = {}
 
     def random(self, stream):
         # Решения стратегии не сдвигают броски кубиков и выбор карточек.
@@ -322,6 +324,14 @@ class Game:
     def trade_limit(self, buyer, lot):
         return buyer.cash - (BOARD[lot].interest if self.mortgaged[lot] else 0)
 
+    def trade_blocked(self, seller, lot, price, kind="offer", buyer=None):
+        key = (seller, lot) if kind == "offer" else (seller, lot, buyer)
+        previous = self.sent_trades.get(key)
+        if previous is None:
+            return False
+        # Покупка: цену можно только поднимать. Продажа: только снижать.
+        return price <= previous if kind == "offer" else price >= previous
+
     def sale_lots(self, player):
         return [i for i, tile in enumerate(BOARD)
                 if tile.kind in ("lot", "station", "utility")
@@ -388,7 +398,8 @@ class Game:
             self.debts.pop(0)
             target = debt["recipient"]
             recipient = self.players[target] if target is not None else None
-            self._transfer(payer, debt["amount"], recipient, debt["reason"])
+            self._transfer(payer, debt["amount"], recipient, debt["reason"],
+                           rent=debt.get("rent", False))
             if debt["move_after"] and not payer.out:
                 self.phase = "roll"
                 return self._move(payer)
@@ -412,21 +423,27 @@ class Game:
         self.phase = "roll"
         self.built = False
         self.trade_count = 0
+        self.sent_trades.clear()
 
-    def _pay(self, player, amount, recipient=None, *, reason, move_after=False):
+    def _pay(self, player, amount, recipient=None, *, reason, move_after=False, rent=False):
         if self.debts or player.cash < amount:
             self.debts.append(dict(payer=player.id, amount=amount, reason=reason,
-                                   recipient=recipient.id if recipient else None, move_after=move_after))
+                                   recipient=recipient.id if recipient else None, move_after=move_after,
+                                   rent=rent))
             return
-        self._transfer(player, amount, recipient, reason)
+        self._transfer(player, amount, recipient, reason, rent=rent)
 
-    def _transfer(self, player, amount, recipient, reason):
+    def _transfer(self, player, amount, recipient, reason, *, rent=False):
         paid = min(player.cash, amount)
         player.cash -= paid
         if recipient is not None:
             recipient.cash += paid
         target = recipient.name if recipient else "Банк"
         self.log(CashLog(player, f"{player.name} → {target} · {paid} $ · {reason}"))
+        # Аренду логируем здесь, а не при попадании на клетку: при банкротстве
+        # игрок может отдать меньше начисленной суммы.
+        if rent and recipient is not None:
+            self.log(RentPaymentLog(player, recipient, paid))
         if paid < amount:
             player.out = True
             self.bankruptcies[player.id] = reason
@@ -544,8 +561,7 @@ class Game:
                     roll = sum(1 + int(self.random("dice") * 6) for _ in range(2))
                     cost = roll * 10
                     self.log(RentRollLog(player, roll))
-                self.log(RentPaymentLog(player, self.players[owner], cost))
-                self._pay(player, cost, self.players[owner], reason=f"аренда · {tile.name}")
+                self._pay(player, cost, self.players[owner], reason=f"аренда · {tile.name}", rent=True)
         elif tile.kind == "tax":
             self.log(TaxPaymentLog(player, tile.price))
             self._pay(player, tile.price, reason=tile.name)
@@ -575,6 +591,12 @@ class Game:
         else:
             self.log(UnsoldLotLog(BOARD[a["lot"]]))
         self._advance()
+
+    def _record_trade(self, kind, deal):
+        self.trade_history.append({"round": self.round, "type": kind, "buyer": deal["from"],
+                                   "seller": deal["to"], "lot": deal["lot"], "price": deal["price"]})
+        if len(self.trade_history) > 100:
+            del self.trade_history[:-100]
 
     def apply(self, action):
         if not isinstance(action, dict) or action.get("type") not in self.actions():
@@ -615,19 +637,27 @@ class Game:
                     or buyer == player.id or self.players[buyer].out
                     or type(price) is not int or not 1 <= price <= self.trade_limit(self.players[buyer], lot)):
                 return False
+            if self.trade_blocked(player.id, lot, price, "sell", buyer):
+                return False
+            self.sent_trades[(player.id, lot, buyer)] = price
             # Цена продавца уже определена. Как при встречной цене, отвечает покупатель.
             self.trade = {"from": buyer, "to": player.id, "lot": lot, "price": price, "countered": True}
             self.phase = "reply"
             self.trade_count += 1
+            self._record_trade(kind, self.trade)
             self.log(SellLog(player, self.players[buyer], BOARD[lot], price))
         elif kind == "offer":
             price = action.get("price")
             if (type(lot) is not int or lot not in self.sale_lots(player)
                     or type(price) is not int or not 1 <= price <= self.trade_limit(player, lot)):
                 return False
+            if self.trade_blocked(self.owners[lot], lot, price):
+                return False
+            self.sent_trades[(self.owners[lot], lot)] = price
             self.trade = {"from": player.id, "to": self.owners[lot], "lot": lot, "price": price}
             self.phase = "reply"
             self.trade_count += 1
+            self._record_trade(kind, self.trade)
             self.log(OfferLog(player, BOARD[lot], price))
         elif kind == "counter":
             deal = self.trade
@@ -636,9 +666,11 @@ class Game:
             if type(price) is not int or not deal["price"] < price <= limit:
                 return False
             deal.update(price=price, countered=True)
+            self._record_trade(kind, deal)
             self.log(CounterOfferLog(player, price))
         elif kind in ("accept", "reject"):
             deal = self.trade
+            self._record_trade(kind, deal)
             if kind == "accept":
                 self.players[deal["to"]].cash += deal["price"]
                 self._acquire(self.players[deal["from"]], deal["lot"], deal["price"])

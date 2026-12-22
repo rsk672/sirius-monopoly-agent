@@ -17,8 +17,14 @@ def open_client(settings):
     # Обычные боты и игра без ключа работают и без установленного SDK.
     try:
         from httpx import URL, InvalidURL
-        from openai import (APIConnectionError, APIStatusError, APITimeoutError,
-                            DefaultHttpxClient, OpenAI, OpenAIError)
+        from openai import (
+            APIConnectionError,
+            APIStatusError,
+            APITimeoutError,
+            DefaultHttpxClient,
+            OpenAI,
+            OpenAIError,
+        )
     except ImportError as error:
         package = error.name if error.name in ("openai", "httpx") else "openai или httpx"
         raise ModelError(
@@ -32,8 +38,14 @@ def open_client(settings):
         url = URL(base_url)
     except InvalidURL as error:
         raise ModelError("Некорректный адрес OPENROUTER_URL.") from error
-    if (url.scheme != "https" or not url.host or url.userinfo or url.query or url.fragment
-            or (url.port is not None and not 1 <= url.port <= 65535)):
+    if (
+        url.scheme != "https"
+        or not url.host
+        or url.userinfo
+        or url.query
+        or url.fragment
+        or (url.port is not None and not 1 <= url.port <= 65535)
+    ):
         raise ModelError("В OPENROUTER_URL нужен полный HTTPS-адрес API.")
     raw = settings["OPENROUTER_TIMEOUT"]
     if not raw.isdecimal() or len(raw) > 3 or not 1 <= int(raw) <= 120:
@@ -51,7 +63,9 @@ def open_client(settings):
     except APIStatusError as error:
         # Не показываем игроку исходный ответ сервера и содержимое запроса.
         problem = error.body if isinstance(error.body, dict) else {}
-        raise api_error(problem, error.status_code, error.response.headers.get("retry-after")) from error
+        raise api_error(
+            problem, error.status_code, error.response.headers.get("retry-after")
+        ) from error
     except APITimeoutError as error:
         raise timeout_error(timeout) from error
     except APIConnectionError as error:
@@ -62,7 +76,14 @@ def open_client(settings):
         raise ModelError("Сервер вернул не JSON. Проверь OPENROUTER_URL и прокси.") from error
 
 
-def chat(client, messages, settings, tools, report):
+def groq_structured(settings):
+    return settings["OPENROUTER_PROVIDER"].lower() == "groq" and settings["OPENROUTER_MODEL"] in (
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+    )
+
+
+def chat(client, messages, settings, tools, report, *, response_schema=None, plain=False):
     model = settings["OPENROUTER_MODEL"]
     provider = settings["OPENROUTER_PROVIDER"]
     groq_oss = provider.lower() == "groq" and model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
@@ -80,29 +101,47 @@ def chat(client, messages, settings, tools, report):
         extra["reasoning"] = {"effort": "low", "exclude": True}
 
     options = {}
-    # На Groq строгая схема иногда вызывает HTTP 400 Parsing failed.
-    if not groq_oss:
+    if not tools and not plain and groq_oss and response_schema is not None:
+        options["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "game_decision", "strict": True, "schema": response_schema},
+        }
+    elif not tools and not plain and not groq_oss:
         options["response_format"] = {"type": "json_object"}
     if tools:
         options["tools"] = tools
-        options["tool_choice"] = "none" if messages[-1]["role"] == "tool" else "auto"
-    report["params"] = (f"response_format={'off' if groq_oss else 'json_object'} "
-                        f"reasoning={'low' if reasoning else 'off'} tools={bool(tools)} max_tokens={max_tokens}")
-    report["requests"] += 1
-    response = client.chat.completions.create(
-        model=model,
-        messages=messages,
-        max_tokens=max_tokens,
-        extra_body=extra,
-        **options,
+        options["tool_choice"] = "none" if report.get("final_only") else "auto"
+    report["params"] = (
+        f"response_format={options.get('response_format', {}).get('type', 'off')} "
+        f"reasoning={'low' if reasoning else 'off'} tools={bool(tools)} max_tokens={max_tokens}"
     )
+    report["requests"] += 1
+    # Translate individual HTTP failures here so a bounded repair does not close the client.
+    from openai import APIStatusError
+
+    try:
+        response = client.chat.completions.create(
+            model=model,
+            messages=messages,
+            max_tokens=max_tokens,
+            extra_body=extra,
+            **options,
+        )
+    except APIStatusError as error:
+        problem = error.body if isinstance(error.body, dict) else {}
+        raise api_error(
+            problem, error.status_code, error.response.headers.get("retry-after")
+        ) from error
     if not hasattr(response, "choices"):
         raise ModelError("Сервер вернул не JSON. Проверь OPENROUTER_URL и прокси.")
     _record_usage(response.usage, report)
     if getattr(response, "error", None):
         raise api_error(response.error)
-    if (not isinstance(response.choices, list) or not response.choices
-            or not hasattr(response.choices[0], "message")):
+    if (
+        not isinstance(response.choices, list)
+        or not response.choices
+        or not hasattr(response.choices[0], "message")
+    ):
         raise ModelError("В ответе OpenRouter отсутствует choices[0].")
     choice = response.choices[0]
     if getattr(choice, "error", None):
@@ -123,8 +162,12 @@ def _record_usage(usage, report):
         report["reasoning_tokens"] = report.get("reasoning_tokens", 0) + internal
     if type(usage.total_tokens) is int:
         report["tokens"] = report.get("tokens", 0) + usage.total_tokens
-        log.info("OpenRouter · %s · токенов %d%s", report["step"], usage.total_tokens,
-                 f" · из них на рассуждения {internal}" if type(internal) is int else "")
+        log.info(
+            "OpenRouter · %s · токенов %d%s",
+            report["step"],
+            usage.total_tokens,
+            f" · из них на рассуждения {internal}" if type(internal) is int else "",
+        )
 
 
 def _message(choice, max_tokens, report):

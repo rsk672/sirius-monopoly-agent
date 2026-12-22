@@ -1,4 +1,5 @@
 """Диагностика OpenRouter. В браузер передаём только собственные сообщения."""
+
 import json
 import logging
 import re
@@ -9,7 +10,9 @@ import ssl
 log = logging.getLogger("monopoly.llm")
 if not log.handlers:
     handler = logging.StreamHandler()
-    handler.setFormatter(logging.Formatter("%(asctime)s [LLM] %(levelname)s %(message)s", "%H:%M:%S"))
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s [LLM] %(levelname)s %(message)s", "%H:%M:%S")
+    )
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     log.propagate = False
@@ -18,9 +21,10 @@ if not log.handlers:
 class ModelError(Exception):
     """Безопасное пояснение игроку и отдельная деталь для терминала."""
 
-    def __init__(self, reason, detail=""):
+    def __init__(self, reason, detail="", *, category=None):
         super().__init__(reason)
         self.detail = detail
+        self.category = category
 
 
 def safe_text(value, key=""):
@@ -72,7 +76,18 @@ def _bad_request(error):
     # В игру отправляем только собственные пояснения. Текст сервиса остаётся
     # в терминале после обработки safe_text.
     reason = (detail + " " + raw_text).lower()
-    if "json" in reason and "messages" in reason and "word" in reason:
+    category = None
+    if (
+        "tool_use_failed" in reason
+        or "tool call" in reason
+        or "tool_call" in reason
+        or "tool_choice" in reason
+        or "request.tools" in reason
+        or "tools" in reason
+    ):
+        category = "tool_protocol"
+        hint = "Провайдер отклонил параметры инструментов."
+    elif "json" in reason and "messages" in reason and "word" in reason:
         hint = "Провайдер требует явно указать JSON в сообщениях."
     elif "json_validate_failed" in reason or "failed to generate json" in reason:
         hint = "Провайдер не смог получить от модели корректный JSON."
@@ -90,7 +105,19 @@ def _bad_request(error):
         hint = "Запрос отклонён. OpenRouter не передал точную причину."
     else:
         hint = HINTS[400]
-    return hint, detail
+    if category is None and any(
+        x in reason
+        for x in (
+            "response_format",
+            "json_schema",
+            "json_validate_failed",
+            "failed to generate json",
+            "parsing failed",
+            "structured output",
+        )
+    ):
+        category = "output_protocol"
+    return hint, detail, category
 
 
 def api_error(error, status=200, retry=None):
@@ -105,11 +132,32 @@ def api_error(error, status=200, retry=None):
         label += f" · код API {code}"
     hint = HINTS.get(code, "Ошибка OpenRouter. Подробности в терминале сервера.")
     detail = error.get("message", "")
+    category = None
     if code == 400 or status == 400:
-        hint, detail = _bad_request(error)
+        hint, detail, category = _bad_request(error)
     if retry and re.fullmatch(r"[0-9]{1,8}", retry):
         hint += f" Повтори запрос через {retry} с."
-    return ModelError(f"{label}. {hint}", detail)
+    return ModelError(f"{label}. {hint}", detail, category=category)
+
+
+def provider_diagnostic(detail):
+    """Only known provider markers. Free-form body may contain prompts, tokens or generated output."""
+    lowered = str(detail).lower()
+    markers = (
+        "tool_use_failed",
+        "tool_choice",
+        "request.tools",
+        "tool_calls",
+        "response_format",
+        "json_validate_failed",
+        "parsing failed",
+        "json_schema",
+        "max_tokens",
+        "reasoning",
+        "messages.",
+        "additionalproperties",
+    )
+    return ", ".join(tag for tag in markers if tag in lowered) or "нет безопасного кода"
 
 
 def timeout_error(timeout):
@@ -125,8 +173,10 @@ def network_error(error, timeout):
     if isinstance(cause, TimeoutError) or str(cause).lower() == "timed out":
         return timeout_error(timeout)
     if isinstance(cause, ssl.SSLCertVerificationError):
-        return ModelError("Не удалось проверить сертификат TLS. Проверь дату и сертификаты Python.",
-                          getattr(cause, "verify_message", ""))
+        return ModelError(
+            "Не удалось проверить сертификат TLS. Проверь дату и сертификаты Python.",
+            getattr(cause, "verify_message", ""),
+        )
     if isinstance(cause, ssl.SSLError):
         return ModelError("Ошибка TLS при подключении к OpenRouter.", getattr(cause, "reason", ""))
     if isinstance(cause, socket.gaierror):

@@ -23,3 +23,7 @@
   .tournament-options { grid-template-columns: 1fr; }
   .tournament .config { grid-template-columns: 1fr; }
 }
+
+.llm-experiments { grid-column: 1 / -1; display: grid; gap: 8px; }
+.llm-experiments label { display: flex; align-items: center; gap: 8px; }
+.llm-experiments input[type="checkbox"] { width: auto; }

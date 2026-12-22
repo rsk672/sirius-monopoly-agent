@@ -7,4 +7,5 @@ __pycache__/
 frontend/node_modules/
 /web/
 .vscode/
+tournaments/
 .venv/

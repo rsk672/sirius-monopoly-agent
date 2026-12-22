@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -6,7 +8,8 @@ from bots.bots import BotConfig, bot_step
 from bots.simple_bot import SimpleBot
 from engine import Game, Player
 from play import handle_api, sessions
-from tournament import play_game, results, run_tournament, standings
+from tournament import (load_games, play_game, play_tournament, resolve_paths, results,
+                        run_tournament, save_tournament, standings)
 
 
 class TournamentTests(unittest.TestCase):
@@ -66,13 +69,12 @@ class TournamentTests(unittest.TestCase):
         game = Game([Player(0, "A"), Player(1, "B")])
         game.owners[1] = 1
         game.owners[3] = 0
-        offer = {"type": "offer", "lot": 1, "price": 50}
-        for _ in range(3):
-            self.assertTrue(game.apply(offer))
-            self.assertTrue(game.apply({"type": "counter", "price": 60}))
+        for price in (50, 70, 90):
+            self.assertTrue(game.apply({"type": "offer", "lot": 1, "price": price}))
+            self.assertTrue(game.apply({"type": "counter", "price": price + 10}))
             self.assertTrue(game.apply({"type": "reject"}))
         self.assertEqual(game.trade_count, 3)
-        self.assertFalse(game.apply(offer))
+        self.assertFalse(game.apply({"type": "offer", "lot": 1, "price": 110}))
         self.assertNotIn("sell", game.actions())
         game.doubles = 1
         game._advance()
@@ -82,6 +84,36 @@ class TournamentTests(unittest.TestCase):
         self.assertEqual(game.trade_count, 0)
         self.assertIn("sell", game.actions())
 
+    def test_offer_for_same_lot_must_increase_during_turn(self):
+        game = Game([Player(0, "A"), Player(1, "B")])
+        game.owners[1] = 1  # участок B
+        offer = {"type": "offer", "lot": 1, "price": 100}
+        reject = {"type": "reject"}
+        self.assertTrue(game.apply(offer))
+        self.assertTrue(game.apply(reject))
+        self.assertFalse(game.apply(offer))
+        self.assertFalse(game.apply({"type": "offer", "lot": 1, "price": 99}))
+        self.assertTrue(game.apply({"type": "offer", "lot": 1, "price": 101}))
+        self.assertTrue(game.apply(reject))
+        game.doubles = 0
+        game._advance()
+        game._advance()
+        self.assertTrue(game.apply({"type": "offer", "lot": 1, "price": 99}))
+
+    def test_sell_for_same_lot_is_tracked_per_buyer(self):
+        game = Game([Player(0, "A"), Player(1, "B"), Player(2, "C")])
+        game.owners[1] = 1  # участок B
+        game.active = 1
+        sell = {"type": "sell", "lot": 1, "buyer": 0, "price": 100}
+        self.assertTrue(game.apply(sell))
+        self.assertTrue(game.apply({"type": "reject"}))
+        # Другому покупателю ту же цену предложить можно.
+        self.assertTrue(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 100}))
+        self.assertTrue(game.apply({"type": "reject"}))
+        self.assertFalse(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 100}))
+        self.assertFalse(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 101}))
+        self.assertTrue(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 99}))
+
     def test_reproducible_tournament(self):
         config = {"round_count": 4, "seed_start": 42, "bots": [
             {"class": "simple", "name": "A"},
@@ -89,9 +121,84 @@ class TournamentTests(unittest.TestCase):
         ]}
         games = list(run_tournament(config))
         self.assertEqual(games, list(run_tournament(config)))
-        self.assertEqual([g.seed for g in games], [42, 42, 43, 43])
-        self.assertEqual([g.bots[0].name for g in games], ["A", "B", "A", "B"])
+        self.assertEqual([g.seed for g in games], [42, 43, 44, 45])
+        self.assertEqual([g.bots[0].name for g in games], ["B", "B", "A", "B"])
         self.assertEqual(standings(games), handle_api("/api/tournament", config))
+
+    def test_random_seats_and_new_seed_every_game(self):
+        config = {"round_count": 6, "seed_start": 10, "bots": [
+            {"class": "simple", "name": "A"},
+            {"class": "simple", "name": "B"},
+            {"class": "simple", "name": "C"},
+            {"class": "simple", "name": "D"},
+        ]}
+        games = list(run_tournament(config))
+        self.assertEqual([g.seed for g in games], [10, 11, 12, 13, 14, 15])
+        orders = [tuple(bot.name for bot in game.bots) for game in games]
+        self.assertTrue(all(set(order) == {"A", "B", "C", "D"} for order in orders))
+        self.assertGreater(len(set(orders)), 1)
+
+    def test_parallel_tournament_matches_sequential(self):
+        config = {"round_count": 6, "seed_start": 42, "bots": [
+            {"class": "simple", "name": "A"},
+            {"class": "simple", "name": "B", "config": {"reserve": 200}},
+        ]}
+        expected = list(run_tournament(config))
+        self.assertEqual(list(run_tournament({**config, "workers": 3})), expected)
+        self.assertEqual(handle_api("/api/tournament", {**config, "workers": 2}),
+                         standings(expected))
+
+    def test_bad_worker_count(self):
+        config = {"round_count": 2, "seed_start": 0, "workers": 0, "bots": [
+            {"class": "simple", "name": "A"},
+            {"class": "simple", "name": "B"},
+        ]}
+        with self.assertRaisesRegex(ValueError, "процессов"):
+            list(run_tournament(config))
+
+    def test_tournament_folder_and_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "a"
+            folder.mkdir()
+            (folder / "tournament.toml").write_text(
+                'round_count = 4\nseed_start = 42\n'
+                '[[bots]]\nname = "A"\nclass = "simple"\n'
+                '[[bots]]\nname = "B"\nclass = "simple"\n'
+                'config = { reserve = 200 }\n', encoding="utf-8")
+            config_path, out_dir = resolve_paths(str(folder))
+            self.assertEqual((config_path, out_dir), (folder / "tournament.toml", folder))
+            self.assertEqual(resolve_paths(str(folder / "tournament.toml")), (folder / "tournament.toml", folder))
+
+            config = {"round_count": 2, "seed_start": 42, "bots": [
+                {"class": "simple", "name": "A"},
+                {"class": "simple", "name": "B", "config": {"reserve": 200}},
+            ]}
+            partial = play_tournament(config, folder)
+            self.assertTrue((folder / "players.csv").exists())
+            self.assertTrue((folder / "games.csv").exists())
+            self.assertTrue((folder / "standings.csv").exists())
+            self.assertEqual(load_games(folder), partial)
+
+            full_config = {**config, "round_count": 4}
+            expected = list(run_tournament(full_config))
+            resumed = play_tournament(full_config, folder, resume=True, target=str(folder))
+            self.assertEqual(resumed, expected)
+            self.assertEqual(load_games(folder), expected)
+            self.assertEqual([g.game_id for g in resumed], [0, 1, 2, 3])
+            self.assertEqual(len((folder / "games.csv").read_text(encoding="utf-8").splitlines()), 5)
+
+    def test_resume_parallel_matches_sequential(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            config = {"round_count": 6, "seed_start": 7, "workers": 3, "bots": [
+                {"class": "simple", "name": "A"},
+                {"class": "simple", "name": "B", "config": {"reserve": 200}},
+            ]}
+            expected = list(run_tournament(config))
+            first = play_tournament({**config, "round_count": 2, "workers": 1}, folder)
+            self.assertEqual(len(first), 2)
+            self.assertEqual(play_tournament(config, folder, resume=True), expected)
+            self.assertEqual(load_games(folder), expected)
 
 
 class WebTests(unittest.TestCase):

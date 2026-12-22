@@ -1,9 +1,10 @@
 [config]
-# Всего партий. Каждые четыре партии боты меняются местами на одном seed.
+# Всего партий. Каждая партия играется на новом seed со случайной рассадкой ботов.
 round_count = 500
 seed_start = 0
 log_round_events = false
 verbose_log = false
+workers = 8
 bots = [
     { name = "R0",   class = "simple", config = { reserve = 0 } },
     { name = "R100", class = "simple", config = { reserve = 100 } },

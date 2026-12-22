@@ -74,7 +74,8 @@ export default function Table(props:TableProps) {
           <Token id={p.id}/>
           <span><b>{p.name}</b>
             <small>{p.llm?.result ?? (p.out?'Выбыл':(p.jail?'В тюрьме':catalog.board[p.pos].name)+' · '+game.owners.filter(id=>id===p.id).length+' влад.')}</small>
-            {p.llm && <small className="llm-count">Запросов ИИ {p.llm.requests} · с ошибкой {p.llm.errors}</small>}
+            {p.llm && <><small className="llm-count">Запросов ИИ {p.llm.requests} · с ошибкой {p.llm.errors}</small>
+              <small>LLM {p.llm.model_decisions} · Python {p.llm.local_decisions} · tools {p.llm.tool_calls} · fallback {p.llm.fallback_count} · лимит {p.llm.budget_exhaustions}</small></>}
           </span>
           <strong>{money(p.cash)}</strong>
         </button>)}

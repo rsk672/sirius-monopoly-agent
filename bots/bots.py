@@ -48,7 +48,7 @@ class BotConfig:
 
 
 def prepare_bots(game):
-    """Каждый ИИ-агент выбирает свой резерв до первого броска."""
+    """Инициализация ИИ-агента без запроса к модели до первого броска."""
     for player in game.players:
         if isinstance(player, Bot) and isinstance(player.strategy, LLMBot):
             player.strategy.start_game(game, player)

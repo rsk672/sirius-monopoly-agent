@@ -37,6 +37,9 @@ def llm_stats(game, player):
     if not isinstance(strategy, LLMBot):
         return None
     return dict(requests=strategy.requests_used, errors=strategy.failed_requests,
+                model_decisions=strategy.model_decisions, local_decisions=strategy.local_decisions,
+                tool_calls=strategy.tool_calls, fallback_count=strategy.fallback_count,
+                budget_exhaustions=strategy.budget_exhaustions,
                 result=result_text(game, player))
 
 
@@ -48,5 +51,7 @@ def announce_end(game, entry, game_id=None):
     for player in game.players:
         stats = llm_stats(game, player)
         if stats is not None:
-            log.info("Итог партии%s · игрок %d · %s · запросов %d · с ошибкой %d · %s",
-                     number, player.id, player.name, stats["requests"], stats["errors"], stats["result"])
+            log.info("Итог партии%s · игрок %d · %s · запросов %d · с ошибкой %d · LLM %d · локальных %d · tools %d · fallback %d · лимит %d · %s",
+                     number, player.id, player.name, stats["requests"], stats["errors"],
+                     stats["model_decisions"], stats["local_decisions"], stats["tool_calls"],
+                     stats["fallback_count"], stats["budget_exhaustions"], stats["result"])

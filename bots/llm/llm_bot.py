@@ -1,337 +1,203 @@
-"""Движок создаёт отдельный LLMBot для каждого места в каждой партии."""
+"""Исполнитель решений: технические шаги локальны, стратегию выбирает агент."""
 
-# Чтобы сменить локальную стратегию, замени этот импорт, сохранив имя LocalBot.
-from bots.analyzing_bot import AnalyzingBot as LocalBot
-from bots.llm.agent import choose_reserve, choose_strategy, decide, tools_enabled, fast_mode_enabled, fast_request_available
-from bots.llm.fast_policy import PythonPolicy
-from bots.llm.diagnostics import log
-from bots.llm.strategy import response_options, review_summary, roll_options, strategy_view
-from bots.llm.tools import rent_risk, liquidity_forecast, acquisition_outlook
-from engine import BOARD, GROUPS, ROUND_LIMIT, Game
-from logs import ReserveLog
+from time import monotonic
+from bots.analyzing_bot import AnalyzingBot
+from bots.llm import agent
+from bots.llm.diagnostics import ModelError, log, safe_text, provider_diagnostic
+from bots.llm.state import menu, resolve, snapshot
 
 
-DEFAULT_RESERVE = 50
-REVIEW_INTERVAL = 10
-
-
-def observe(game: Game) -> dict:
-    """Снимок публичных данных без имён, seed, генераторов и памяти ботов."""
-    pos = game.actor.pos
-    tile = BOARD[pos]
-    streets = []
-    other_properties = []
-    for i, owner in enumerate(game.owners):
-        if owner < 0:
-            continue
-        owned = {"id": i, "owner": owner, "mortgaged": game.mortgaged[i], "rent": game.rent(i)}
-        if BOARD[i].kind == "lot":
-            streets.append({**owned, "group": BOARD[i].group, "level": game.levels[i]})
-        else:
-            other_properties.append({**owned, "kind": BOARD[i].kind})
-
-    return {
-        "round": game.round,
-        "phase": game.phase,
-        "me": game.actor.id,
-        "active": game.active,
-        "doubles": game.doubles,
-        "stock": game.stock(),
-        "dice": list(game.dice) if game.dice else None,
-        "players": [{"id": p.id, "pos": p.pos, "cash": p.cash, "worth": game.worth(p), "out": p.out,
-                     "jail": p.jail} for p in game.players],
-        "lot": {"id": pos, "name": tile.name, "kind": tile.kind, "price": tile.price,
-                "group": tile.group, "group_lots": list(GROUPS.get(tile.group, ())),
-                "base_rent": tile.base, "build_cost": tile.build},
-        "board_size": len(BOARD),
-        "start_bonus": 200,  # Выплата при переходе через старт в Game._move.
-        "owned_streets": streets,
-        "other_properties": other_properties,
-        "choices": [a for a in game.actions() if a in ("buy", "auction")],
-    }
+def _count(value, name, minimum):
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 6:
+        value = int(value)
+    if type(value) is not int or not minimum <= value <= 999999:
+        raise ValueError(f"{name}: ожидается целое число от {minimum} до 999999.")
+    return value
 
 
 class LLMBot:
-    def __init__(self, use_tools=None, *, local_reserve=None, fast_mode=None):
-        self.use_tools = tools_enabled() if use_tools is None else use_tools
-        self.local_reserve = local_reserve
-        self.fast_mode = fast_mode_enabled() if fast_mode is None else fast_mode
-        self._fast_round = None
-        self.fallback_bot = None
-        self.requests_used = 0
-        self.failed_requests = 0
-        self.fallback_count = 0
+    def __init__(
+        self,
+        use_tools=None,
+        *,
+        max_requests=None,
+        max_calls_per_decision=None,
+        reconsider_auctions=False,
+        llm_debt=False,
+        llm_redeem=False,
+    ):
+        self.settings = agent.settings()
+        for v in (reconsider_auctions, llm_debt, llm_redeem):
+            if type(v) is not bool:
+                raise ValueError("Экспериментальные переключатели должны быть true или false.")
+        if use_tools is not None and type(use_tools) is not bool:
+            raise ValueError("use_tools должен быть true или false.")
+        self.use_tools = (
+            self.settings["OPENROUTER_USE_TOOLS"].lower() in ("1", "true", "yes")
+            if use_tools is None
+            else use_tools
+        )
+        self.max_requests = _count(
+            self.settings["OPENROUTER_MAX_REQUESTS"] if max_requests is None else max_requests,
+            "max_requests",
+            0,
+        )
+        self.max_calls_per_decision = _count(
+            self.settings["OPENROUTER_MAX_CALLS_PER_DECISION"]
+            if max_calls_per_decision is None
+            else max_calls_per_decision,
+            "max_calls_per_decision",
+            1,
+        )
+        self.llm_debt = llm_debt
+        self.llm_redeem = llm_redeem
+        self.reconsider_auctions = reconsider_auctions
+        self.fallback_bot = AnalyzingBot()
+        self.requests_used = self.failed_requests = self.model_decisions = self.local_decisions = 0
+        self.tool_calls = self.fallback_count = self.budget_exhaustions = 0
         self.last_diagnostic = None
         self._auction = None
-        self._bid_limit = None
-        self._review_round = 0
-        self._plan_round = 0
-        self._menu_signature = None
-        self._plan = None
-
-    def _record_requests(self, report):
-        self.requests_used += report["requests"]
-        # Пустую первую попытку учитываем даже после удачного повтора.
-        if report.get("retried_empty") or report.get("retried_tool_error"):
-            self.failed_requests += 1
-        if report["requests"] and "error" in report:
-            self.failed_requests += 1
-
-    def _opening_reserve(self, game, player):
-        if self.local_reserve is not None:
-            return self.local_reserve, "задан вручную"
-
-        prices = [tile.price for tile in BOARD if tile.kind in ("lot", "station", "utility")]
-        opening = {
-            "seat": player.id, "players": len(game.players), "starting_cash": player.cash,
-            "price_range": [min(prices, default=0), max(prices, default=0)], "round_limit": ROUND_LIMIT,
-        }
-        report = {}
-        reserve = choose_reserve(opening, report=report, requests_used=self.requests_used)
-        self._record_requests(report)
-        if reserve is None:
-            reason = report.get("skipped") or report["error"]
-            return DEFAULT_RESERVE, f"по умолчанию · {reason}"
-        return reserve, f"выбрала модель {report['model']}"
+        self._cap = 0
+        self._reconsidered = False
 
     def start_game(self, game, player):
-        """Выбираем базовый резерв один раз, до первого хода за столом."""
-        if self.fallback_bot is not None:
-            return
-        self._starting_cash = player.cash
-        if self.fast_mode:
-            self.local_reserve = DEFAULT_RESERVE if self.local_reserve is None else self.local_reserve
-            self.fallback_bot = PythonPolicy(reserve=self.local_reserve)
-            self._log_reserve(game, player, "fast · локальный резерв")
-            return
-        self.local_reserve, source = self._opening_reserve(game, player)
-        self.fallback_bot = LocalBot(reserve=self.local_reserve)
-        self._log_reserve(game, player, source)
-
-    def _log_reserve(self, game, player, source):
-        entry = ReserveLog(player, LocalBot.__name__, self.local_reserve, source)
-        game.log(entry)
-        log.info("Раунд %d · игрок %d · %s · запросов за партию %d",
-                 game.round, player.id, entry, self.requests_used)
-
-    def _review(self, game):
-        if game.round % REVIEW_INTERVAL or self._review_round == game.round:
-            return
-        self._review_round = game.round
-        previous = self.local_reserve
-        report = {}
-        view = review_summary(game, previous, self._starting_cash)
-        reserve = choose_reserve(view, report=report, requests_used=self.requests_used)
-        self._record_requests(report)
-        if reserve is None:
-            reason = report.get("skipped") or report["error"]
-            source = f"пересмотр · оставлен прежний резерв · {reason}"
-        else:
-            self.local_reserve = reserve
-            # Меняем сумму на том же экземпляре, сохраняя память о сделках.
-            if hasattr(self.fallback_bot, "base_reserve"):
-                self.fallback_bot.base_reserve = reserve
-            elif hasattr(self.fallback_bot, "reserve"):
-                self.fallback_bot.reserve = reserve
-            source = f"пересмотр · было {previous} $ · выбрала модель {report['model']}"
-        self._log_reserve(game, game.actor, source)
-
-    def _strategy(self, game, options=None):
-        view = strategy_view(game, self.local_reserve)
-        if options is not None:
-            view["options"] = dict(enumerate(options))
-        report = {}
-        tool_view = {**observe(game), **view} if self.use_tools else None
-        result = choose_strategy(view, report=report, requests_used=self.requests_used, tool_view=tool_view)
-        self._record_requests(report)
-        report["requests_used"] = self.requests_used
-        self.last_diagnostic = report
-        if "error" in report:
-            self.fallback_count += 1
-        return result
-
-    def _bid(self, game):
-        # Движок создаёт отдельный словарь на каждый аукцион, даже для того же лота.
-        auction = game.auction
-        if self._auction is not auction:
-            self._auction = auction
-            self._bid_limit = self._strategy(game)
-        if self._bid_limit is None:
-            return self.fallback_bot.choose_action(game)
-        amount = auction["bid"] + 1
-        if amount > min(game.actor.cash, self._bid_limit):
-            return {"type": "pass"}
-        return {"type": "bid", "amount": amount}
-
-    def _before_roll(self, game):
-        self._review(game)
-        if self._plan_round != game.round:
-            self._plan_round = game.round
-            options = roll_options(game, self.local_reserve)
-            # Повторные предложения с теми же участниками и лотами не требуют
-            # нового запроса до изменения позиции или пересмотра стратегии.
-            signature = (
-                game.round // REVIEW_INTERVAL,
-                tuple((o["type"], o["lot"], o.get("buyer"), o.get("level"),
-                       tuple(o.get("set_owners", ()))) for o in options),
-            )
-            if signature != self._menu_signature:
-                self._menu_signature = signature
-                self._plan = None
-                if options:
-                    self._plan = self._strategy(game, [{"type": "roll"}, *options])
-                    if self._plan is not None:
-                        return self._plan
-
-        # После первого действия продолжаем ход локально. Не повторяем предложение,
-        # которое уже сделал или отклонил агент.
-        local = self.fallback_bot.choose_action(game)
-        if not self._plan:
-            return local
-        if local["type"] in ("offer", "sell"):
-            return {"type": "roll"}
-        if self._plan["type"] == "build" and local["type"] == "build":
-            district = BOARD[self._plan["lot"]].group
-            for lot in game.developable(game.actor):
-                if BOARD[lot].group == district and game.actor.cash - BOARD[lot].build >= self.local_reserve:
-                    return {"type": "build", "lot": lot}
-        return local
+        """Совместимость с общей подготовкой ботов. Сеть не нужна."""
 
     def _local(self, game, action, reason):
-        self.last_diagnostic = {
-            "round": game.round, "player": game.actor.id, "lot": game.actor.pos,
-            "skipped": reason, "requests": 0, "requests_used": self.requests_used,
-        }
-        log.info("Раунд %d · игрок %d · клетка %d · %s · %s · без запроса",
-                 game.round, game.actor.id, game.actor.pos, reason, action["type"])
+        self.local_decisions += 1
+        self.last_diagnostic = dict(
+            round=game.round,
+            player=game.actor.id,
+            phase=game.phase,
+            skipped=reason,
+            requests=0,
+            requests_used=self.requests_used,
+        )
         return action
 
-    def choose_action(self, game: Game) -> dict:
-        self.last_diagnostic = None
-        # Поддерживаем и игры, созданные напрямую через Game(...).
-        if self.fallback_bot is None:
-            self.start_game(game, game.actor)
-        if self.fast_mode:
-            return self._fast_action(game)
-        if game.phase == "buy":
-            return self._purchase(game)
-        if game.phase == "roll":
-            action = self._before_roll(game)
-        elif game.phase == "auction":
-            action = self._bid(game)
-        elif game.phase in ("reply", "debt", "transfer"):
-            options = response_options(game)
-            if len(options) < 2:
-                return self.fallback_bot.choose_action(game)
-            action = self._strategy(game, options) or self.fallback_bot.choose_action(game)
-        else:
-            return self.fallback_bot.choose_action(game)
+    def _model(self, game, options):
+        remaining = min(self.max_requests - self.requests_used, self.max_calls_per_decision)
+        report = dict(
+            requests=0,
+            tool_calls=0,
+            model=safe_text(self.settings["OPENROUTER_MODEL"], self.settings["OPENROUTER_API_KEY"]),
+            provider=safe_text(
+                self.settings["OPENROUTER_PROVIDER"], self.settings["OPENROUTER_API_KEY"]
+            ),
+            round=game.round,
+            player=game.actor.id,
+            phase=game.phase,
+        )
+        start = monotonic()
+        try:
+            if remaining <= 0:
+                self.budget_exhaustions += 1
+                report["skipped"] = "Исчерпан бюджет партии."
+                return None
+            try:
+                state = snapshot(game)
+                if game.phase == "auction" and self._reconsidered:
+                    state["previous_limit"] = self._cap
+                result = agent.decide(
+                    state,
+                    options,
+                    list(game.trade_history),
+                    self.settings,
+                    self.use_tools,
+                    remaining,
+                    report,
+                )
+            except (ModelError, ValueError, TypeError, KeyError, RecursionError) as err:
+                if report["requests"]:
+                    self.failed_requests += 1
+                # Не выводим текст ответа или исходный HTTP-запрос.
+                report["error"] = (
+                    str(err) if isinstance(err, ModelError) else "Неверный формат ответа модели."
+                )
+                tag = provider_diagnostic(getattr(err, "detail", ""))
+                log.warning(
+                    "Раунд %s · %s · %s/%s · %s: %s · %s · %s",
+                    game.round,
+                    game.phase,
+                    report["model"],
+                    report["provider"] or "авто",
+                    report.get("step", "настройки"),
+                    report["error"],
+                    tag,
+                    report.get("params", ""),
+                )
+                return None
+            if report.get("repaired_failures"):
+                log.info(
+                    "Раунд %s · %s: решение исправлено после %s",
+                    game.round,
+                    game.phase,
+                    report["repair_reason"],
+                )
+            self.model_decisions += 1
+            return result
+        finally:
+            self.failed_requests += report.get("repaired_failures", 0)
+            self.requests_used += report["requests"]
+            self.tool_calls += report["tool_calls"]
+            report.update(requests_used=self.requests_used, ms=round(1000 * (monotonic() - start)))
+            self.last_diagnostic = report
 
-        report = self.last_diagnostic
-        if report and ("skipped" in report or "error" in report):
-            log.info("Раунд %d · игрок %d · %s · %s · локальное решение %s", game.round,
-                     game.actor.id, report["topic"], report.get("skipped") or report["error"], action["type"])
-        return action
-
-    def _fast_action(self, game):
-        """Local-first play: API only for ambiguous, pre-screened investments."""
-        # Local proposal may update trade memory. Restore it if LLM selects another lot.
-        prior_rounds = self.fallback_bot.offer_rounds.copy() if game.phase == "roll" else {}
-        local = self.fallback_bot.choose_action(game)
-        if game.phase not in ("buy", "roll"):
-            return local
-        if not fast_request_available(self.requests_used, early=game.round < 18):
-            return local
-        if game.phase == "buy":
-            p, tile = game.actor, BOARD[game.actor.pos]
-            if local["type"] != "buy" or "buy" not in game.actions():
-                return local
-            remaining = p.cash - tile.price
-            if (self.fallback_bot._completes_monopoly(game,p,p.pos)
-                    or self.fallback_bot._blocks_opponent_monopoly(game,p,p.pos)):
-                return local
-            view = observe(game)
-            view.update(reserve=self.local_reserve, extended_tools=True)
-            risk = liquidity_forecast(view)
-            if remaining >= 200 and risk["shortfall_rolls"] == 0:
-                return local
-            report = {}
-            action = decide(view,self.use_tools,report=report,requests_used=self.requests_used)
-            self._record_requests(report)
-            self.last_diagnostic=report
-            report["requests_used"]=self.requests_used
-            if action in ({"type":"buy"},{"type":"auction"}): return action
-            if "error" in report: self.fallback_count += 1
-            return local
-        if self._fast_round == game.round:
-            return local
-        options = self.fallback_bot.strategic_options(game,local)
-        if not options:
-            return local
-        self._fast_round=game.round
-        view=strategy_view(game,self.fallback_bot._reserve(game,game.actor))
-        view.update(fast_mode=True, options=dict(enumerate(options)))
-        snapshot={**observe(game),**view,"extended_tools":True}
-        # Compute tools locally; no second HTTP request is needed for these figures.
-        for index,opt in view["options"].items():
-            spend=opt.get("cost",opt.get("default_price",0))
-            opt["liquidity"]=liquidity_forecast(snapshot,spend=spend)
-            if opt["type"]=="offer":
-                opt["acquisition"]=acquisition_outlook(snapshot,choice=index)
-        tool_view=snapshot if self.use_tools else None
-        report={}
-        action=choose_strategy(view,report=report,requests_used=self.requests_used,tool_view=tool_view)
-        self._record_requests(report)
-        report["requests_used"]=self.requests_used
-        self.last_diagnostic=report
-        if "error" in report: self.fallback_count+=1
-        if action is None: return local
-        if action.get("type")=="offer":
-            lot=action.get("lot")
-            if type(lot) is not int or lot not in game.sale_lots(game.actor): return local
-            if lot != local.get("lot"):
-                # Preserve clearing on a new turn, but undo the unexecuted local offer.
-                self.fallback_bot._offered.discard(local.get("lot"))
-                key=(local.get("lot"),game.owners[local["lot"]])
-                if key in prior_rounds: self.fallback_bot.offer_rounds[key]=prior_rounds[key]
-                else: self.fallback_bot.offer_rounds.pop(key,None)
-            self.fallback_bot._offered.add(lot)
-            self.fallback_bot.offer_rounds[(lot,game.owners[lot])]=game.round
-        return action
-
-    def _purchase(self, game):
-        view = observe(game)
-        choices = view["choices"]
-        if len(choices) == 1:
-            return self._local(game, {"type": choices[0]}, "единственный вариант")
-        if not choices:
-            return self.fallback_bot.choose_action(game)
-
-        # Выбираем один раз, чтобы при сбое модели не менять память бота повторно.
-        local = self.fallback_bot.choose_action(game)
-        risk = rent_risk(view)
-        if local["type"] == "buy" and risk["cash_after_buy"] >= 200 and not risk["bad_rolls"]:
-            return self._local(game, local, "достаточно денег после покупки")
-        if local["type"] == "auction" and risk["cash_after_buy"] < self.local_reserve:
-            return self._local(game, local, "после покупки останется меньше резерва")
-
-        view["reserve"] = self.local_reserve
-        report = {}
-        action = decide(view, self.use_tools, report=report, requests_used=self.requests_used)
-        self._record_requests(report)
-        if "skipped" in report:
-            return self._local(game, local, report["skipped"])
-        report["requests_used"] = self.requests_used
-        self.last_diagnostic = report
-        if action in ({"type": "buy"}, {"type": "auction"}):
-            return action
-
+    def _fallback(self, game):
         self.fallback_count += 1
-        # Без ответа модели не покупаем, если опасен хотя бы каждый шестой бросок.
-        if risk["bad_rolls"] * 6 >= risk["total_rolls"]:
-            action = {"type": "auction"}
-        else:
-            action = local
-        log.info("Локальный бот · игрок %d · клетка %d · решение %s · риск аренды %d/%d",
-                 game.actor.id, game.actor.pos, action["type"], risk["bad_rolls"], risk["total_rolls"])
-        return action
+        return self.fallback_bot.choose_action(game)
+
+    def _bid(self, game):
+        a = game.auction
+        fresh = a is not self._auction
+        if fresh:
+            self._auction = a
+            self._reconsidered = False
+        if a["bid"] >= game.actor.cash:
+            return self._local(game, {"type": "pass"}, "Нельзя повысить ставку.")
+        review = (
+            not fresh
+            and self.reconsider_auctions
+            and not self._reconsidered
+            and a["bid"] >= self._cap
+        )
+        if fresh or review:
+            if review:
+                self._reconsidered = True
+            choice = self._model(game, menu(game))
+            if choice is None:
+                # На весь оставшийся аукцион берём ровно потолок резервного бота.
+                self.fallback_count += 1
+                self._cap = min(
+                    game.actor.cash, self.fallback_bot._max_bid(game, game.actor, a["lot"])
+                )
+            else:
+                self._cap = choice.get("amount", 0)
+            return self._bid_within_cap(a)
+        return self._local(game, self._bid_within_cap(a), "Шаг в пределах потолка.")
+
+    def _bid_within_cap(self, auction):
+        amount = auction["bid"] + 1
+        return {"type": "bid", "amount": amount} if amount <= self._cap else {"type": "pass"}
+
+    def choose_action(self, game):
+        phase = game.phase
+        if phase == "auction":
+            return self._bid(game)
+        if (phase == "debt" and not self.llm_debt) or (phase == "transfer" and not self.llm_redeem):
+            return self._local(
+                game, self.fallback_bot.choose_action(game), "Долг или залог: локальное правило."
+            )
+        if phase == "roll" and not self.llm_redeem and "redeem" in game.actions():
+            b, p = self.fallback_bot, game.actor
+            cash = b._reserve(game, p)
+            lot = b._pick_redeem(game, p, min(cash, 50), complete_only=True)
+            if lot is None:
+                lot = b._pick_redeem(game, p, cash, complete_only=False)
+            if lot is not None:
+                return self._local(game, {"type": "redeem", "lot": lot}, "Локальный выкуп залога.")
+        opts = menu(game, llm_debt=self.llm_debt, llm_redeem=self.llm_redeem)
+        if len(opts) == 1 and not ({"price", "amount"} & opts[0].keys()):
+            return self._local(game, resolve({"id": 0}, opts), "Единственный вариант.")
+        choice = self._model(game, opts)
+        return choice if choice is not None else self._fallback(game)

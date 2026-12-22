@@ -134,7 +134,8 @@ def handle_api(path, body):
         count = body["round_count"]
         if type(count) is not int or not 1 <= count <= 100:
             raise ValueError("В браузере можно запустить от 1 до 100 партий.")
-        config = {"round_count": count, "seed_start": body["seed_start"], "bots": body["bots"]}
+        config = {"round_count": count, "seed_start": body["seed_start"], "bots": body["bots"],
+                  "workers": body.get("workers", 1)}
         return standings(run_tournament(config))
 
     if path == "/api/new":

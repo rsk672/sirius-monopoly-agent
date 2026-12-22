@@ -1,6 +1,6 @@
 """Турнир без браузера. Пример: python3 tournament.py tournament.toml."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 import csv
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -85,15 +85,8 @@ def run_tournament(config, skip=()):
 
     workers = config.get("workers", 1)
     if type(workers) is not int or workers < 1:
-        raise ValueError("Укажите положительное число потоков.")
-    log_lock = threading.Lock()
-
-    def logger(*args, **kwargs):
-        with log_lock:
-            print(*args, **kwargs)
-
-    if not config.get("log_round_events"):
-        logger = None
+        raise ValueError("Укажите положительное число процессов.")
+    log_events = bool(config.get("log_round_events"))
 
     skip = set(skip)
     def schedule():
@@ -108,7 +101,7 @@ def run_tournament(config, skip=()):
 
     if workers == 1:
         for game_id, seats, seed in schedule():
-            yield play_game(seats, seed, game_id, logger)
+            yield play_game(seats, seed, game_id, print if log_events else None)
         return
 
     with ThreadPoolExecutor(max_workers=min(workers, max(1, count - len(skip)))) as pool:

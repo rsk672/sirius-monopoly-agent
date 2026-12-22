@@ -153,7 +153,7 @@ class TournamentTests(unittest.TestCase):
             {"class": "simple", "name": "A"},
             {"class": "simple", "name": "B"},
         ]}
-        with self.assertRaisesRegex(ValueError, "потоков"):
+        with self.assertRaisesRegex(ValueError, "процессов"):
             list(run_tournament(config))
 
     def test_tournament_folder_and_resume(self):

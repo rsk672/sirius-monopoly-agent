@@ -229,15 +229,11 @@ def format_num(value, digits=2, signed=False):
 
 PLAYER_COLUMNS = ["game_id", "seed", "rounds", "end_type"] + [f.name for f in fields(BotStats)]
 GAME_COLUMNS = ["game_id", "seed", "rounds", "end_type"]
-<<<<<<< HEAD
 STANDINGS_COLUMNS = ["name", "games", "wins", "draws", "bankruptcies", "win_rate", "avg_place",
                      "buy_rate", "auction_success_rate", "trade_success_rate", "builds_per_turn",
                      "net_rent_per_turn", "avg_price_ratio"]
-=======
-STANDINGS_COLUMNS = ["name", "games", "wins", "draws", "bankruptcies", "win_rate", "avg_place"]
 SAVE_EVERY = 10
 SAVE_INTERVAL = 5.0
->>>>>>> 0de66c8813ec113ecbb51aec3cd07b664130262b
 
 
 def save_tournament(out_dir, games):

@@ -100,16 +100,19 @@ class TournamentTests(unittest.TestCase):
         game._advance()
         self.assertTrue(game.apply({"type": "offer", "lot": 1, "price": 99}))
 
-    def test_sell_for_same_lot_is_keyed_by_seller_not_buyer(self):
+    def test_sell_for_same_lot_is_tracked_per_buyer(self):
         game = Game([Player(0, "A"), Player(1, "B"), Player(2, "C")])
         game.owners[1] = 1  # участок B
         game.active = 1
         sell = {"type": "sell", "lot": 1, "buyer": 0, "price": 100}
         self.assertTrue(game.apply(sell))
         self.assertTrue(game.apply({"type": "reject"}))
+        # Другому покупателю ту же цену предложить можно.
+        self.assertTrue(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 100}))
+        self.assertTrue(game.apply({"type": "reject"}))
         self.assertFalse(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 100}))
-        self.assertFalse(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 99}))
-        self.assertTrue(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 101}))
+        self.assertFalse(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 101}))
+        self.assertTrue(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 99}))
 
     def test_reproducible_tournament(self):
         config = {"round_count": 4, "seed_start": 42, "bots": [

@@ -320,9 +320,13 @@ class Game:
     def trade_limit(self, buyer, lot):
         return buyer.cash - (BOARD[lot].interest if self.mortgaged[lot] else 0)
 
-    def trade_blocked(self, seller, lot, price):
-        best = self.sent_trades.get((seller, lot))
-        return best is not None and price <= best
+    def trade_blocked(self, seller, lot, price, kind="offer", buyer=None):
+        key = (seller, lot) if kind == "offer" else (seller, lot, buyer)
+        previous = self.sent_trades.get(key)
+        if previous is None:
+            return False
+        # Покупка: цену можно только поднимать. Продажа: только снижать.
+        return price <= previous if kind == "offer" else price >= previous
 
     def sale_lots(self, player):
         return [i for i, tile in enumerate(BOARD)
@@ -615,9 +619,9 @@ class Game:
                     or buyer == player.id or self.players[buyer].out
                     or type(price) is not int or not 1 <= price <= self.trade_limit(self.players[buyer], lot)):
                 return False
-            if self.trade_blocked(player.id, lot, price):
+            if self.trade_blocked(player.id, lot, price, "sell", buyer):
                 return False
-            self.sent_trades[(player.id, lot)] = price
+            self.sent_trades[(player.id, lot, buyer)] = price
             # Цена продавца уже определена. Как при встречной цене, отвечает покупатель.
             self.trade = {"from": buyer, "to": player.id, "lot": lot, "price": price, "countered": True}
             self.phase = "reply"

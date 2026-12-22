@@ -9,6 +9,7 @@ import sys
 import threading
 import tomllib
 
+from analytics import ActionMetrics, GameAnalytics, ratio
 from bots.bots import BotConfig, bot_step
 from csv_writer import write_csv
 from engine import Game, UINT32
@@ -24,6 +25,20 @@ class BotStats:
     capital: int
     action_count: int
     bankruptcy_reason: str | None
+    # Новые метрики действий. Старые поля выше не меняются.
+    turns_played: int = 0
+    buy_opportunities: int = 0
+    buys: int = 0
+    auctions_with_bid: int = 0
+    auctions_won: int = 0
+    trade_attempts: int = 0
+    trade_successes: int = 0
+    build_actions: int = 0
+    rent_received: int = 0
+    rent_paid: int = 0
+    price_ratio_sum: float = 0.0
+    price_ratio_count: int = 0
+    auctions_total: int = 0
 
 
 @dataclass
@@ -35,7 +50,7 @@ class GameStats:
     bots: list[BotStats]
 
 
-def results(game, game_id, actions):
+def results(game, game_id, actions, analytics=None):
     """Порядок игроков не меняется. Номер места вычисляем отдельно."""
     capital = [game.worth(p) for p in game.players]
     eliminated = list(game.bankruptcies)
@@ -49,20 +64,32 @@ def results(game, game_id, actions):
             outcome = "lower_capital"
             if p.id in game.winner_ids:
                 outcome = "winner" if len(game.winner_ids) == 1 else "draw"
+        metrics = analytics.players[p.id] if analytics else ActionMetrics()
         rows.append(BotStats(p.name, p.id, outcome, place, p.cash, capital[p.id],
-                             actions[p.id], game.bankruptcies.get(p.id)))
+                             actions[p.id], game.bankruptcies.get(p.id),
+                             **asdict(metrics)))
     return GameStats(game_id, game.seed, game.round, game.end_type, rows)
 
 
 def play_game(bots, seed, game_id=0, logger=None):
     players = [bot.create(i, seed) for i, bot in enumerate(bots)]
-    game = Game(players, seed, record=False, logger=logger)
+    analytics = GameAnalytics(len(players))
+
+    def collect_log(entry):
+        analytics.collect_log(entry)
+        if logger is not None:
+            logger(entry)
+
+    game = Game(players, seed, record=False, logger=collect_log)
+    analytics.start(game)
     actions = [0] * len(players)
     while game.phase != "end":
         seat = game.actor.id
-        bot_step(game)
+        snapshot = analytics.before_action(game)
+        action = bot_step(game)
+        analytics.after_action(game, snapshot, action)
         actions[seat] += 1
-    return results(game, game_id, actions)
+    return results(game, game_id, actions, analytics)
 
 
 def run_tournament(config, skip=()):
@@ -126,25 +153,47 @@ def standings(games):
     totals = {}
     for game in games:
         for bot in game.bots:
-            row = totals.setdefault(bot.name, dict(name=bot.name, games=0, wins=0, draws=0,
-                                                   bankruptcies=0, places=0))
+            row = totals.setdefault(bot.name, dict(
+                name=bot.name, games=0, wins=0, draws=0, bankruptcies=0, places=0,
+                turns_played=0, buy_opportunities=0, buys=0,
+                auctions_with_bid=0, auctions_won=0,
+                trade_attempts=0, trade_successes=0, build_actions=0,
+                rent_received=0, rent_paid=0, price_ratio_sum=0.0, price_ratio_count=0,
+                auctions_total=0))
             row["games"] += 1
             row["wins"] += bot.outcome == "winner"
             row["draws"] += bot.outcome == "draw"
             row["bankruptcies"] += bot.outcome == "bankrupt"
             row["places"] += bot.place
+            for field in ("turns_played", "buy_opportunities", "buys", "auctions_with_bid",
+                          "auctions_won", "trade_attempts", "trade_successes", "build_actions",
+                          "rent_received", "rent_paid", "price_ratio_sum", "price_ratio_count",
+                          "auctions_total"):
+                row[field] += getattr(bot, field)
 
+    rows = []
     for row in totals.values():
-        row["win_rate"] = row["wins"] / row["games"]
-        row["avg_place"] = row.pop("places") / row["games"]
-    return sorted(totals.values(), key=lambda row: (-row["win_rate"], row["avg_place"]))
+        rows.append(dict(
+            name=row["name"], games=row["games"], wins=row["wins"], draws=row["draws"],
+            bankruptcies=row["bankruptcies"],
+            win_rate=row["wins"] / row["games"],
+            avg_place=row["places"] / row["games"],
+            buy_rate=ratio(row["buys"], row["buy_opportunities"]),
+            auction_success_rate=ratio(row["auctions_won"], row["auctions_total"]),
+            trade_success_rate=ratio(row["trade_successes"], row["trade_attempts"]),
+            builds_per_turn=ratio(row["build_actions"], row["turns_played"]),
+            net_rent_per_turn=ratio(row["rent_received"] - row["rent_paid"],
+                                    row["turns_played"]),
+            avg_price_ratio=ratio(row["price_ratio_sum"], row["price_ratio_count"]),
+        ))
+    return sorted(rows, key=lambda row: (-row["win_rate"], row["avg_place"]))
 
 
 def format_table(headers, rows, tab=8):
     """Выравнивает колонки по табуляциям шириной tab пробелов."""
     table = [list(map(str, headers))] + [list(map(str, row)) for row in rows]
     widths = [max(len(row[i]) for row in table) for i in range(len(headers))]
-    widths = [((width + tab - 1) // tab) * tab for width in widths]
+    widths = [((width + 2 + tab - 1) // tab) * tab for width in widths]
     lines = []
     for row in table:
         cells = [cell.ljust(widths[i]) for i, cell in enumerate(row[:-1])]
@@ -152,9 +201,21 @@ def format_table(headers, rows, tab=8):
     return "\n".join(lines)
 
 
+def format_pct(value):
+    return "—" if value is None else f"{value:.1%}"
+
+
+def format_num(value, digits=2, signed=False):
+    if value is None:
+        return "—"
+    return f"{value:+.{digits}f}" if signed else f"{value:.{digits}f}"
+
+
 PLAYER_COLUMNS = ["game_id", "seed", "rounds", "end_type"] + [f.name for f in fields(BotStats)]
 GAME_COLUMNS = ["game_id", "seed", "rounds", "end_type"]
-STANDINGS_COLUMNS = ["name", "games", "wins", "draws", "bankruptcies", "win_rate", "avg_place"]
+STANDINGS_COLUMNS = ["name", "games", "wins", "draws", "bankruptcies", "win_rate", "avg_place",
+                     "buy_rate", "auction_success_rate", "trade_success_rate", "builds_per_turn",
+                     "net_rent_per_turn", "avg_price_ratio"]
 
 
 def save_tournament(out_dir, games):
@@ -187,7 +248,20 @@ def load_games(out_dir):
                 name=row["name"], seat=int(row["seat"]), outcome=row["outcome"],
                 place=int(row["place"]), cash=int(row["cash"]), capital=int(row["capital"]),
                 action_count=int(row["action_count"]),
-                bankruptcy_reason=row["bankruptcy_reason"] or None))
+                bankruptcy_reason=row["bankruptcy_reason"] or None,
+                turns_played=int(row.get("turns_played") or 0),
+                buy_opportunities=int(row.get("buy_opportunities") or 0),
+                buys=int(row.get("buys") or 0),
+                auctions_with_bid=int(row.get("auctions_with_bid") or 0),
+                auctions_won=int(row.get("auctions_won") or 0),
+                trade_attempts=int(row.get("trade_attempts") or 0),
+                trade_successes=int(row.get("trade_successes") or 0),
+                build_actions=int(row.get("build_actions") or 0),
+                rent_received=int(row.get("rent_received") or 0),
+                rent_paid=int(row.get("rent_paid") or 0),
+                price_ratio_sum=float(row.get("price_ratio_sum") or 0),
+                price_ratio_count=int(row.get("price_ratio_count") or 0),
+                auctions_total=int(row.get("auctions_total") or 0)))
     return [games[game_id] for game_id in sorted(games)]
 
 
@@ -242,10 +316,15 @@ def main():
     if config.get("verbose_log"):
         for game in games:
             print(game)
-    headers = ["Бот", "Партий", "Побед", "Ничьих", "Банкротств", "Доля побед", "Среднее место"]
+    headers = ["Бот", "Партий", "Побед", "Ничьих", "Банкротств", "Доля побед", "Среднее место",
+               "Покупки", "Аукционы", "Сделки", "Стройка/ход", "Рента/ход", "Цена/номинал"]
     rows = [[row["name"], row["games"], row["wins"], row["draws"], row["bankruptcies"],
-             f'{row["win_rate"]:.1%}', f'{row["avg_place"]:.2f}'] for row in standings(games)]
-    print(format_table(headers, rows))
+             f'{row["win_rate"]:.1%}', f'{row["avg_place"]:.2f}',
+             format_pct(row["buy_rate"]), format_pct(row["auction_success_rate"]),
+             format_pct(row["trade_success_rate"]), format_num(row["builds_per_turn"]),
+             format_num(row["net_rent_per_turn"], signed=True),
+             format_num(row["avg_price_ratio"])] for row in standings(games)]
+    print(format_table(headers, rows, tab=10))
 
 
 if __name__ == "__main__":

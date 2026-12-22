@@ -104,6 +104,12 @@ export type Standing = {
   bankruptcies: number;
   win_rate: number;
   avg_place: number;
+  buy_rate: number | null;
+  auction_success_rate: number | null;
+  trade_success_rate: number | null;
+  builds_per_turn: number | null;
+  net_rent_per_turn: number | null;
+  avg_price_ratio: number | null;
 };
 
 export type TradeAction = 'sell' | 'build' | 'offer' | 'counter';

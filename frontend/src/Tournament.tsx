@@ -4,6 +4,15 @@ import type { Catalog, Standing } from './types';
 import { Token } from './ui';
 import './tournament.css';
 
+function pct(value: number | null) {
+  return value === null ? '—' : (value * 100).toFixed(1) + '%';
+}
+
+function num(value: number | null, signed = false) {
+  if (value === null) return '—';
+  return (signed && value > 0 ? '+' : '') + value.toFixed(2);
+}
+
 export default function Tournament({ catalog }: { catalog: Catalog }) {
   const [count, setCount] = useState(2);
   const [codes, setCodes] = useState(() => Array<string>(4).fill(Object.keys(catalog.bots)[0]));
@@ -95,11 +104,16 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
         <thead><tr>
           <th>Участник</th><th>Партий</th><th>Побед</th><th>Ничьих</th>
           <th>Банкротств</th><th>Доля побед</th><th>Среднее место</th>
+          <th>Покупки</th><th>Аукционы</th><th>Сделки</th>
+          <th>Стройка/ход</th><th>Рента/ход</th><th>Цена/номинал</th>
         </tr></thead>
         <tbody>{rows.map(row => <tr key={row.name}>
           <th scope="row">{row.name}</th><td>{row.games}</td><td>{row.wins}</td>
           <td>{row.draws}</td><td>{row.bankruptcies}</td>
           <td><b>{(row.win_rate * 100).toFixed(1)}%</b></td><td>{row.avg_place.toFixed(2)}</td>
+          <td>{pct(row.buy_rate)}</td><td>{pct(row.auction_success_rate)}</td>
+          <td>{pct(row.trade_success_rate)}</td><td>{num(row.builds_per_turn)}</td>
+          <td>{num(row.net_rent_per_turn, true)}</td><td>{num(row.avg_price_ratio)}</td>
         </tr>)}</tbody>
       </table>
     </div>}

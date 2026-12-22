@@ -108,5 +108,7 @@ class BuildBot:
                 continue  # Монополия не сложится.
             if tile.price > min(budget, game.trade_limit(player, index)):
                 continue  # Не хватает денег с учётом резерва.
+            if game.trade_blocked(game.owners[index], index, tile.price):
+                continue
             return {"type": "offer", "lot": index, "price": tile.price}
         return None

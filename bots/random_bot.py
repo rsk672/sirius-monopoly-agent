@@ -86,6 +86,8 @@ class RandomBot:
                 if limit < 1:
                     continue
                 price = min(limit, max(10, 10 * (1 + int(game.random("bot") * max(1, limit // 10)))))
+                if game.trade_blocked(game.owners[lot], lot, price):
+                    continue
                 choices.append({"type": "offer", "lot": lot, "price": price})
         if "sell" in actions:
             buyers = [p for p in game.players if p != player and not p.out and p.cash > 0]
@@ -95,6 +97,8 @@ class RandomBot:
                 if limit < 1:
                     continue
                 price = min(limit, max(10, 10 * (1 + int(game.random("bot") * max(1, limit // 10)))))
+                if game.trade_blocked(player.id, lot, price, "sell", buyer.id):
+                    continue
                 choices.append({"type": "sell", "lot": lot, "buyer": buyer.id, "price": price})
 
         if not choices:

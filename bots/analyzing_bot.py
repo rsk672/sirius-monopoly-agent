@@ -409,7 +409,6 @@ class AnalyzingBot:
         mort = game.mortgaged[lot]
         equity = nominal - (tile.mortgage if mort else 0)
         interest = tile.interest if mort else 0
-        limit = game.trade_limit(player, lot)
 
         def completes(owner_id):
             return bool(group) and all(game.owners[j] == owner_id
@@ -418,6 +417,7 @@ class AnalyzingBot:
         if not deal.get("countered"):
             # Мы — продавец, соперник предлагает цену за наш участок.
             buyer = game.players[deal["from"]]
+            limit = game.trade_limit(buyer, lot)
             buyer_wants = completes(buyer.id)
             if buyer_wants:
                 # Никогда не отдаём участок, завершающий монополию соперника.
@@ -441,6 +441,7 @@ class AnalyzingBot:
                     return {"type": "counter", "price": target}
             return {"type": "reject"}
 
+        limit = game.trade_limit(player, lot)
         # Мы — покупатель, продавец ответил встречной ценой.
         we_complete = completes(player.id)
         block = self._blocks_opponent_monopoly(game, player, lot)

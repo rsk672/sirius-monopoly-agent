@@ -175,6 +175,8 @@ class HunterBot:
             price = tile.price
             if price > min(budget, game.trade_limit(player, index)):
                 continue
+            if game.trade_blocked(owner, index, price):
+                continue
             return {"type": "offer", "lot": index, "price": price}
 
         # 2) ??????? ???????? ??????: ???????? ???? ????????? (?? ? ??????).
@@ -187,6 +189,8 @@ class HunterBot:
             if not group or not all(game.owners[j] == player.id for j in group if j != index):
                 continue
             if tile.price > min(budget, game.trade_limit(player, index)):
+                continue
+            if game.trade_blocked(owner, index, tile.price):
                 continue
             return {"type": "offer", "lot": index, "price": tile.price}
         return None

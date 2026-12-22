@@ -178,6 +178,7 @@ class Game:
         self.record = record
         self.events = []
         self.logger = logger
+        self.sent_trades = {}
 
     def random(self, stream):
         # Решения стратегии не сдвигают броски кубиков и выбор карточек.
@@ -319,6 +320,10 @@ class Game:
     def trade_limit(self, buyer, lot):
         return buyer.cash - (BOARD[lot].interest if self.mortgaged[lot] else 0)
 
+    def trade_blocked(self, seller, lot, price):
+        best = self.sent_trades.get((seller, lot))
+        return best is not None and price <= best
+
     def sale_lots(self, player):
         return [i for i, tile in enumerate(BOARD)
                 if tile.kind in ("lot", "station", "utility")
@@ -409,6 +414,7 @@ class Game:
         self.phase = "roll"
         self.built = False
         self.trade_count = 0
+        self.sent_trades.clear()
 
     def _pay(self, player, amount, recipient=None, *, reason, move_after=False):
         if self.debts or player.cash < amount:
@@ -609,6 +615,9 @@ class Game:
                     or buyer == player.id or self.players[buyer].out
                     or type(price) is not int or not 1 <= price <= self.trade_limit(self.players[buyer], lot)):
                 return False
+            if self.trade_blocked(player.id, lot, price):
+                return False
+            self.sent_trades[(player.id, lot)] = price
             # Цена продавца уже определена. Как при встречной цене, отвечает покупатель.
             self.trade = {"from": buyer, "to": player.id, "lot": lot, "price": price, "countered": True}
             self.phase = "reply"
@@ -619,6 +628,9 @@ class Game:
             if (type(lot) is not int or lot not in self.sale_lots(player)
                     or type(price) is not int or not 1 <= price <= self.trade_limit(player, lot)):
                 return False
+            if self.trade_blocked(self.owners[lot], lot, price):
+                return False
+            self.sent_trades[(self.owners[lot], lot)] = price
             self.trade = {"from": player.id, "to": self.owners[lot], "lot": lot, "price": price}
             self.phase = "reply"
             self.trade_count += 1

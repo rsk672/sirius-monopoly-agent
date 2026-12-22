@@ -69,13 +69,12 @@ class TournamentTests(unittest.TestCase):
         game = Game([Player(0, "A"), Player(1, "B")])
         game.owners[1] = 1
         game.owners[3] = 0
-        offer = {"type": "offer", "lot": 1, "price": 50}
-        for _ in range(3):
-            self.assertTrue(game.apply(offer))
-            self.assertTrue(game.apply({"type": "counter", "price": 60}))
+        for price in (50, 70, 90):
+            self.assertTrue(game.apply({"type": "offer", "lot": 1, "price": price}))
+            self.assertTrue(game.apply({"type": "counter", "price": price + 10}))
             self.assertTrue(game.apply({"type": "reject"}))
         self.assertEqual(game.trade_count, 3)
-        self.assertFalse(game.apply(offer))
+        self.assertFalse(game.apply({"type": "offer", "lot": 1, "price": 110}))
         self.assertNotIn("sell", game.actions())
         game.doubles = 1
         game._advance()
@@ -84,6 +83,33 @@ class TournamentTests(unittest.TestCase):
         game._advance()
         self.assertEqual(game.trade_count, 0)
         self.assertIn("sell", game.actions())
+
+    def test_offer_for_same_lot_must_increase_during_turn(self):
+        game = Game([Player(0, "A"), Player(1, "B")])
+        game.owners[1] = 1  # участок B
+        offer = {"type": "offer", "lot": 1, "price": 100}
+        reject = {"type": "reject"}
+        self.assertTrue(game.apply(offer))
+        self.assertTrue(game.apply(reject))
+        self.assertFalse(game.apply(offer))
+        self.assertFalse(game.apply({"type": "offer", "lot": 1, "price": 99}))
+        self.assertTrue(game.apply({"type": "offer", "lot": 1, "price": 101}))
+        self.assertTrue(game.apply(reject))
+        game.doubles = 0
+        game._advance()
+        game._advance()
+        self.assertTrue(game.apply({"type": "offer", "lot": 1, "price": 99}))
+
+    def test_sell_for_same_lot_is_keyed_by_seller_not_buyer(self):
+        game = Game([Player(0, "A"), Player(1, "B"), Player(2, "C")])
+        game.owners[1] = 1  # участок B
+        game.active = 1
+        sell = {"type": "sell", "lot": 1, "buyer": 0, "price": 100}
+        self.assertTrue(game.apply(sell))
+        self.assertTrue(game.apply({"type": "reject"}))
+        self.assertFalse(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 100}))
+        self.assertFalse(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 99}))
+        self.assertTrue(game.apply({"type": "sell", "lot": 1, "buyer": 2, "price": 101}))
 
     def test_reproducible_tournament(self):
         config = {"round_count": 4, "seed_start": 42, "bots": [

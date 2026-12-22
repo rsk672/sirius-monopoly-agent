@@ -3,6 +3,9 @@
 Модуль не меняет правила игры: он только наблюдает за решениями и логами.
 Все счётчики хранятся в сыром виде (числитель/знаменатель), а проценты
 считаются позже в tournament.standings.
+
+avg_price_ratio считается только по лотам, полученным на аукционе или
+в сделке. Покупка с клетки всегда идёт по номиналу и в метрику не входит.
 """
 from dataclasses import dataclass
 
@@ -12,6 +15,11 @@ from logs import RentPaymentLog
 
 @dataclass
 class ActionMetrics:
+    """Сырые счётчики игрока за одну партию.
+
+    price_ratio_sum / price_ratio_count относятся только к аукционам и сделкам.
+    """
+
     turns_played: int = 0
     buy_opportunities: int = 0
     buys: int = 0
@@ -35,8 +43,6 @@ class GameAnalytics:
         self.turn_owner = None
         self.trade = None
         self.auction = None
-        self._trade_seq = 0
-        self._auction_seq = 0
 
     def start(self, game):
         self.turn_owner = game.active
@@ -84,35 +90,15 @@ class GameAnalytics:
         trade_before = snapshot["trade"]
 
         if kind in ("offer", "sell"):
-            self._trade_seq += 1
-            lot = action.get("lot")
-            self.trade = {
-                "id": self._trade_seq,
-                "initiator": snapshot["actor"],
-                "last_attempt": snapshot["actor"],
-                "lot": lot,
-                "nominal": BOARD[lot].price if lot is not None else 0,
-                "price": action.get("price", 0),
-            }
+            self.trade = {"last_attempt": snapshot["actor"]}
             stats.trade_attempts += 1
             return
 
         if kind == "counter":
             stats.trade_attempts += 1
             if self.trade is None:
-                # На случай нестандартного потока: контекст восстанавливаем
-                # по снимку, а последним предложением считаем текущего игрока.
-                self.trade = {
-                    "id": None,
-                    "initiator": None,
-                    "last_attempt": snapshot["actor"],
-                    "lot": trade_before.get("lot") if trade_before else None,
-                    "nominal": (BOARD[trade_before["lot"]].price
-                                if trade_before and trade_before.get("lot") is not None else 0),
-                    "price": action.get("price", 0),
-                }
+                self.trade = {}
             self.trade["last_attempt"] = snapshot["actor"]
-            self.trade["price"] = action.get("price", self.trade["price"])
             return
 
         if kind == "accept":
@@ -139,14 +125,8 @@ class GameAnalytics:
         actor_id = snapshot["actor"]
 
         if kind == "auction":
-            self._auction_seq += 1
             lot = game.players[actor_id].pos
-            self.auction = {
-                "id": self._auction_seq,
-                "lot": lot,
-                "nominal": BOARD[lot].price,
-                "bidders": set(),
-            }
+            self.auction = {"nominal": BOARD[lot].price, "bidders": set()}
             # Если аукцион сразу закончился без ставок, учитывать нечего.
             if game.phase != "auction":
                 self.auction = None
@@ -159,8 +139,6 @@ class GameAnalytics:
             # Страховка для нестандартного входа в середину аукциона.
             lot = snapshot["auction"]["lot"] if snapshot["auction"] else None
             self.auction = {
-                "id": None,
-                "lot": lot,
                 "nominal": BOARD[lot].price if lot is not None else 0,
                 "bidders": set(),
             }

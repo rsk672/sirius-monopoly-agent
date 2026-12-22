@@ -394,7 +394,8 @@ class Game:
             self.debts.pop(0)
             target = debt["recipient"]
             recipient = self.players[target] if target is not None else None
-            self._transfer(payer, debt["amount"], recipient, debt["reason"])
+            self._transfer(payer, debt["amount"], recipient, debt["reason"],
+                           rent=debt.get("rent", False))
             if debt["move_after"] and not payer.out:
                 self.phase = "roll"
                 return self._move(payer)
@@ -420,20 +421,25 @@ class Game:
         self.trade_count = 0
         self.sent_trades.clear()
 
-    def _pay(self, player, amount, recipient=None, *, reason, move_after=False):
+    def _pay(self, player, amount, recipient=None, *, reason, move_after=False, rent=False):
         if self.debts or player.cash < amount:
             self.debts.append(dict(payer=player.id, amount=amount, reason=reason,
-                                   recipient=recipient.id if recipient else None, move_after=move_after))
+                                   recipient=recipient.id if recipient else None, move_after=move_after,
+                                   rent=rent))
             return
-        self._transfer(player, amount, recipient, reason)
+        self._transfer(player, amount, recipient, reason, rent=rent)
 
-    def _transfer(self, player, amount, recipient, reason):
+    def _transfer(self, player, amount, recipient, reason, *, rent=False):
         paid = min(player.cash, amount)
         player.cash -= paid
         if recipient is not None:
             recipient.cash += paid
         target = recipient.name if recipient else "Банк"
         self.log(CashLog(player, f"{player.name} → {target} · {paid} $ · {reason}"))
+        # Аренду логируем здесь, а не при попадании на клетку: при банкротстве
+        # игрок может отдать меньше начисленной суммы.
+        if rent and recipient is not None:
+            self.log(RentPaymentLog(player, recipient, paid))
         if paid < amount:
             player.out = True
             self.bankruptcies[player.id] = reason
@@ -548,8 +554,7 @@ class Game:
                     roll = sum(1 + int(self.random("dice") * 6) for _ in range(2))
                     cost = roll * 10
                     self.log(RentRollLog(player, roll))
-                self.log(RentPaymentLog(player, self.players[owner], cost))
-                self._pay(player, cost, self.players[owner], reason=f"аренда · {tile.name}")
+                self._pay(player, cost, self.players[owner], reason=f"аренда · {tile.name}", rent=True)
         elif tile.kind == "tax":
             self.log(TaxPaymentLog(player, tile.price))
             self._pay(player, tile.price, reason=tile.name)

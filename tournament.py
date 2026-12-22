@@ -199,6 +199,7 @@ def standings(games):
             builds_per_turn=ratio(row["build_actions"], row["turns_played"]),
             net_rent_per_turn=ratio(row["rent_received"] - row["rent_paid"],
                                     row["turns_played"]),
+            # Только лоты с аукционов и сделок; покупки с клетки идут по номиналу.
             avg_price_ratio=ratio(row["price_ratio_sum"], row["price_ratio_count"]),
         ))
     return sorted(rows, key=lambda row: (-row["win_rate"], row["avg_place"]))

@@ -92,9 +92,22 @@ class TournamentTests(unittest.TestCase):
         ]}
         games = list(run_tournament(config))
         self.assertEqual(games, list(run_tournament(config)))
-        self.assertEqual([g.seed for g in games], [42, 42, 43, 43])
-        self.assertEqual([g.bots[0].name for g in games], ["A", "B", "A", "B"])
+        self.assertEqual([g.seed for g in games], [42, 43, 44, 45])
+        self.assertEqual([g.bots[0].name for g in games], ["B", "B", "A", "B"])
         self.assertEqual(standings(games), handle_api("/api/tournament", config))
+
+    def test_random_seats_and_new_seed_every_game(self):
+        config = {"round_count": 6, "seed_start": 10, "bots": [
+            {"class": "simple", "name": "A"},
+            {"class": "simple", "name": "B"},
+            {"class": "simple", "name": "C"},
+            {"class": "simple", "name": "D"},
+        ]}
+        games = list(run_tournament(config))
+        self.assertEqual([g.seed for g in games], [10, 11, 12, 13, 14, 15])
+        orders = [tuple(bot.name for bot in game.bots) for game in games]
+        self.assertTrue(all(set(order) == {"A", "B", "C", "D"} for order in orders))
+        self.assertGreater(len(set(orders)), 1)
 
     def test_parallel_tournament_matches_sequential(self):
         config = {"round_count": 6, "seed_start": 42, "bots": [

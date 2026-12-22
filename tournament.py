@@ -3,14 +3,14 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from dataclasses import asdict, dataclass, fields
-import os
 from pathlib import Path
+import random
 import sys
-import tempfile
 import threading
 import tomllib
 
 from bots.bots import BotConfig, bot_step
+from csv_writer import write_csv
 from engine import Game, UINT32
 
 
@@ -80,7 +80,7 @@ def run_tournament(config, skip=()):
     start = config.get("seed_start", 0)
     if type(count) is not int or count < 1:
         raise ValueError("Укажите положительное число партий.")
-    if type(start) is not int or start < 0 or start + (count - 1) // len(bots) > UINT32:
+    if type(start) is not int or start < 0 or start + count - 1 > UINT32:
         raise ValueError("Проверьте диапазон seed.")
 
     workers = config.get("workers", 1)
@@ -100,10 +100,11 @@ def run_tournament(config, skip=()):
         for game_id in range(count):
             if game_id in skip:
                 continue
-            # Один seed на полный круг рассадок. Имя остаётся у бота при смене места.
-            offset, shift = divmod(game_id, len(bots))
-            seats = bots[shift:] + bots[:shift]
-            yield game_id, seats, start + offset
+            # Каждая партия получает новый seed и случайную рассадку.
+            seed = start + game_id
+            seats = list(bots)
+            random.Random(f"{seed}:seats").shuffle(seats)
+            yield game_id, seats, seed
 
     if workers == 1:
         for game_id, seats, seed in schedule():
@@ -154,19 +155,6 @@ def format_table(headers, rows, tab=8):
 PLAYER_COLUMNS = ["game_id", "seed", "rounds", "end_type"] + [f.name for f in fields(BotStats)]
 GAME_COLUMNS = ["game_id", "seed", "rounds", "end_type"]
 STANDINGS_COLUMNS = ["name", "games", "wins", "draws", "bankruptcies", "win_rate", "avg_place"]
-
-
-def write_csv(path, columns, rows):
-    """Атомарно записывает CSV, чтобы обрыв не оставил половину файла."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="", dir=path.parent,
-                                     prefix=f".{path.name}.", suffix=".tmp", delete=False) as file:
-        writer = csv.DictWriter(file, fieldnames=columns)
-        writer.writeheader()
-        writer.writerows(rows)
-        temp_name = file.name
-    os.replace(temp_name, path)
 
 
 def save_tournament(out_dir, games):

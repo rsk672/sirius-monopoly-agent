@@ -3,16 +3,14 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from dataclasses import asdict, dataclass, fields
-import os
 from pathlib import Path
 import random
 import sys
-import tempfile
 import threading
-import time
 import tomllib
 
 from bots.bots import BotConfig, bot_step
+from csv_writer import write_csv
 from engine import Game, UINT32
 
 
@@ -157,31 +155,6 @@ def format_table(headers, rows, tab=8):
 PLAYER_COLUMNS = ["game_id", "seed", "rounds", "end_type"] + [f.name for f in fields(BotStats)]
 GAME_COLUMNS = ["game_id", "seed", "rounds", "end_type"]
 STANDINGS_COLUMNS = ["name", "games", "wins", "draws", "bankruptcies", "win_rate", "avg_place"]
-
-
-def write_csv(path, columns, rows):
-    """Атомарно записывает CSV, чтобы обрыв не оставил половину файла."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    for attempt in range(5):
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="", dir=path.parent,
-                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as file:
-            writer = csv.DictWriter(file, fieldnames=columns)
-            writer.writeheader()
-            writer.writerows(rows)
-            temp_name = file.name
-        try:
-            os.replace(temp_name, path)
-            return
-        except PermissionError:
-            # На Windows файл может быть кратковременно занят антивирусом/индексатором.
-            try:
-                os.unlink(temp_name)
-            except OSError:
-                pass
-            if attempt == 4:
-                raise
-            time.sleep(0.1 * (attempt + 1))
 
 
 def save_tournament(out_dir, games):

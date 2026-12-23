@@ -10,6 +10,7 @@ from bots.random_bot import RandomBot
 from bots.analyzing_bot import AnalyzingBot
 from bots.hunter_bot import HunterBot
 from bots.llm.llm_bot import LLMBot
+from bots.rl_bot_1 import RLBot1
 
 BOTS = {}
 
@@ -26,6 +27,7 @@ register_bot("random", "Случайный бот", RandomBot)
 register_bot("analyzing", "Мудрый бот", AnalyzingBot)
 register_bot("hunter", "Охотник", HunterBot)
 register_bot("llm", "ИИ-агент (LLM)", LLMBot)
+register_bot("rl", "RL-бот", RLBot1)
 
 
 @dataclass

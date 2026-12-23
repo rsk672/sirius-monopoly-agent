@@ -171,6 +171,20 @@ class SlotPlanTests(unittest.TestCase):
 
 
 class SourcePositionTests(unittest.TestCase):
+    def test_positions_share_only_the_result_of_their_game(self):
+        from ml.collect_games import collect
+
+        rows = collect(730000)
+        self.assertTrue(rows)
+        self.assertEqual(rows, collect(730000))
+        self.assertEqual(len({r["source_game_id"] for r in rows}), 1)
+        self.assertEqual(len({r["position_id"] for r in rows}), len(rows))
+        winners = set()
+        for row in rows:
+            self.assertEqual(sum(p["wins"] for p in row["players"]), 1)
+            winners.update(p["id"] for p in row["players"] if p["wins"])
+        self.assertEqual(len(winners), 1)
+
     def test_capture_starts_at_clean_turn_boundary_and_is_reproducible(self):
         config = fast_config(
             positions=1, player_counts=(2,), base_seed=500,

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from './api';
 import type { BotConfig, Catalog, Standing } from './types';
-import { Token } from './ui';
+import { Token, usesManualReserve } from './ui';
 import './tournament.css';
 
 function pct(value: number | null) {
@@ -35,7 +35,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
         config.llm_redeem = form.has('llm_redeem' + i);
         const budget = form.get('max_requests' + i);
         if (budget !== null && budget !== '') config.max_requests = Number(budget);
-      } else {
+      } else if (usesManualReserve(codes[i])) {
         config.reserve = Number(form.get('reserve' + i));
       }
       return { name: 'Бот ' + (i + 1), class: codes[i], config };
@@ -88,9 +88,9 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
                   {Object.entries(catalog.bots).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                 </select>
               </label>
-              {(codes[i] === 'smart' || codes[i] === 'random') && (
+              {(!usesManualReserve(codes[i]) && codes[i] !== 'llm') && (
                 <label>Резерв
-                  <input value={codes[i] === 'smart' ? 'Авто' : 'Нет'} disabled />
+                  <input value={codes[i] === 'random' ? 'Нет' : 'Авто'} disabled />
                 </label>
               )}
               {codes[i] === 'llm' && <>
@@ -108,7 +108,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
                   <label><input name={'llm_redeem' + i} type="checkbox" /> Выкуп залогов через LLM</label>
                 </div>
               </>}
-              {!['llm', 'smart', 'random'].includes(codes[i]) && (
+              {usesManualReserve(codes[i]) && (
                 <label>Резерв, $
                   <input name={'reserve' + i} type="number" defaultValue={100 * i} min="0" required />
                 </label>

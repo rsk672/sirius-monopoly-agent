@@ -1,7 +1,7 @@
 """Исполнитель решений: технические шаги локальны, стратегию выбирает агент."""
 
 from time import monotonic
-from bots.analyzing_bot import AnalyzingBot
+from bots.experienced_bot import ExperiencedBot
 from bots.llm import agent
 from bots.llm.diagnostics import ModelError, log, safe_text, provider_diagnostic
 from bots.llm.state import menu, resolve, snapshot
@@ -52,7 +52,7 @@ class LLMBot:
         self.llm_debt = llm_debt
         self.llm_redeem = llm_redeem
         self.reconsider_auctions = reconsider_auctions
-        self.fallback_bot = AnalyzingBot()
+        self.fallback_bot = ExperiencedBot()
         self.requests_used = self.failed_requests = self.model_decisions = self.local_decisions = 0
         self.tool_calls = self.fallback_count = self.budget_exhaustions = 0
         self.last_diagnostic = None

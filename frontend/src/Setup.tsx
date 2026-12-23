@@ -7,6 +7,7 @@ const descriptions: Record<string,string> = {
   build: 'Строит дома в собранных районах и предлагает выкупить недостающие участки.',
   trading: 'Предлагает сделки, чтобы собрать район, и отвечает на предложения соперников.',
   smart: 'Сам рассчитывает резерв, строит дома и делает встречные предложения.',
+  math: 'Считает вероятности попадания, ожидаемую ренту и ценность покупок, торгов и стройки.',
   random: 'Выбирает случайное действие без учёта резерва.',
   llm: 'Все еще в разработке.',
 };
@@ -15,7 +16,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
   const [count,setCount] = useState(1);
   const [bots,setBots] = useState(() => Array<string>(3).fill(Object.keys(catalog.bots)[0]));
   const selectedBots = bots.slice(0, count);
-  const showReserve = selectedBots.some(code => !['llm', 'smart', 'random'].includes(code));
+  const showReserve = selectedBots.some(code => !['llm', 'smart', 'math', 'random'].includes(code));
   function start(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);

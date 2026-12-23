@@ -7,8 +7,9 @@ from bots.trading_bot import TradingBot
 from bots.build_bot import BuildBot
 from bots.smart_bot import SmartBot
 from bots.random_bot import RandomBot
-from bots.analyzing_bot import AnalyzingBot
+from bots.experienced_bot import ExperiencedBot
 from bots.hunter_bot import HunterBot
+from bots.math_bot import MathBot
 from bots.llm.llm_bot import LLMBot
 
 BOTS = {}
@@ -23,7 +24,8 @@ register_bot("trading", "Торгующий бот", TradingBot)
 register_bot("build", "Строящий бот", BuildBot)
 register_bot("smart", "Умный бот", SmartBot)
 register_bot("random", "Случайный бот", RandomBot)
-register_bot("analyzing", "Мудрый бот", AnalyzingBot)
+register_bot("experienced", "Опытный бот", ExperiencedBot)
+register_bot("math", "Математический бот", MathBot)
 register_bot("hunter", "Охотник", HunterBot)
 register_bot("llm", "LLM (каркас)", LLMBot)
 

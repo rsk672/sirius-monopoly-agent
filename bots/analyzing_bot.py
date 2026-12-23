@@ -223,6 +223,9 @@ class AnalyzingBot:
             nominal = tile.price or 1
             if nominal <= 0 or nominal > game.trade_limit(player, lot):
                 continue
+            # До перехода на резервного бота LLM могла уже предложить эту цену или выше.
+            if game.trade_blocked(game.owners[lot], lot, nominal):
+                continue
             completes = self._completes_monopoly(game, player, lot)
             blocks = self._blocks_opponent_monopoly(game, player, lot)
             if completes or blocks:

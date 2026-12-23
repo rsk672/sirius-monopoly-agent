@@ -22,6 +22,17 @@ export type Catalog = {
   bots: Record<string, string>;
 };
 
+export type LLMStats = {
+  requests: number;
+  errors: number;
+  model_decisions: number;
+  local_decisions: number;
+  tool_calls: number;
+  fallback_count: number;
+  budget_exhaustions: number;
+  result: string | null;
+};
+
 export type Player = {
   id: number;
   name: string;
@@ -31,6 +42,7 @@ export type Player = {
   jail: number;
   tokens: string[];
   last_roll?: number[];
+  llm?: LLMStats;
   out: boolean;
 };
 
@@ -67,7 +79,7 @@ export type Game = SessionRef & {
   trade: { from: number; to: number; lot: number; price: number; countered?: boolean } | null;
   winner_ids: number[];
   end_type: 'capital' | 'survival' | null;
-  events: { round: number; text: string; kind: string; id: number }[];
+  events: { seq: number; round: number; text: string; kind: string; id: number }[];
   view: {
     actor: number;
     actions: Action['type'][];
@@ -90,8 +102,18 @@ export type Requests = {
   advance: SessionRef;
 };
 
+export type BotConfig = {
+  reserve?: number;
+  use_tools?: boolean;
+  reconsider_auctions?: boolean;
+  llm_debt?: boolean;
+  llm_redeem?: boolean;
+  max_requests?: number;
+  max_calls_per_decision?: number;
+};
+
 export type TournamentRequest = {
-  bots: { name: string; class: string; config: { reserve?: number } }[];
+  bots: { name: string; class: string; config: BotConfig }[];
   round_count: number;
   seed_start: number;
 };
@@ -110,6 +132,14 @@ export type Standing = {
   builds_per_turn: number | null;
   net_rent_per_turn: number | null;
   avg_price_ratio: number | null;
+  llm_requests?: number;
+  llm_errors?: number;
+  llm_model_decisions?: number;
+  llm_local_decisions?: number;
+  llm_tool_calls?: number;
+  llm_fallback_count?: number;
+  llm_budget_exhaustions?: number;
+  llm_games?: (LLMStats & { game_id: number; seed: number; rounds: number; place: number })[];
 };
 
 export type TradeAction = 'sell' | 'build' | 'offer' | 'counter';

@@ -168,7 +168,10 @@ def handle_api(path, body):
             action = bot_step(game)
             strategy = actor.strategy
             if isinstance(strategy, LLMBot) and strategy.last_diagnostic:
-                diagnostic = dict(strategy.last_diagnostic, action=action["type"])
+                # Прогнозы и план доступны в локальном логе, но не игроку за столом.
+                diagnostic = {k: v for k, v in strategy.last_diagnostic.items()
+                              if k not in ("memory", "note", "feedback")}
+                diagnostic["action"] = action["type"]
         elif game.actor.kind != "human" or not game.apply(body["action"]):
             raise ValueError("Недопустимый ход.")
         session.llm_diagnostic = diagnostic

@@ -31,19 +31,21 @@ def _card_pool(deck, held):
             if not (held and card.get("token"))]
 
 
-def _landing_responses(held_chance, held_chest):
-    """Вероятности конечной клетки после попадания на каждую клетку."""
-    key = (len(BOARD), held_chance, held_chest)
+def _landing_responses(held_chance, held_chest, *, jail_state=None):
+    """Для позиции тюрьма — клетка 10, для цепи Маркова — отдельное состояние."""
+    jail = _jail_index() if jail_state is None else jail_state
+    key = (len(BOARD), held_chance, held_chest, jail)
     cached = _RESPONSE_CACHE.get(key)
     if cached is not None:
         return cached
     n = len(BOARD)
-    jail = _jail_index()
 
     def resolve(pos, seen):
         if pos in seen:
             return {pos: 1.0}
         tile = BOARD[pos]
+        if tile.kind == "go_to_jail":
+            return {jail: 1.0}
         if tile.kind not in ("chance", "chest"):
             return {pos: 1.0}
         if tile.kind == "chance":
@@ -77,109 +79,49 @@ def _landing_responses(held_chance, held_chest):
     return responses
 
 
-def _traffic_responses(held_chance, held_chest):
-    """Как _landing_responses, но вынужденная отправка в тюрьму — ключ n."""
-    key = ("traffic", len(BOARD), held_chance, held_chest)
-    cached = _RESPONSE_CACHE.get(key)
-    if cached is not None:
-        return cached
+def _traffic_transitions():
+    """Строка матрицы задаёт распределение после одного броска из данного состояния."""
     n = len(BOARD)
-
-    def resolve(pos, seen):
-        if pos in seen:
-            return {pos: 1.0}
-        tile = BOARD[pos]
-        if tile.kind == "go_to_jail":
-            return {n: 1.0}
-        if tile.kind not in ("chance", "chest"):
-            return {pos: 1.0}
-        if tile.kind == "chance":
-            pool = _card_pool(CHANCE_CARDS, held_chance)
-        else:
-            pool = _card_pool(CHEST_CARDS, held_chest)
-        total = sum(weight for _, weight in pool)
-        out = {}
-        for card, weight in pool:
-            prob = weight / total
-            if card.get("jail"):
-                sub = {n: 1.0}
-            elif card.get("back"):
-                sub = resolve((pos - 3) % n, seen | {pos})
-            elif "move" in card:
-                sub = resolve(card["move"] % n, seen | {pos})
-            elif card.get("station"):
-                target = next((i for i in STATIONS if i > pos), STATIONS[0])
-                sub = resolve(target, seen | {pos})
-            elif card.get("utility"):
-                target = next((i for i in UTILITIES if i > pos), UTILITIES[0])
-                sub = resolve(target, seen | {pos})
-            else:
-                sub = {pos: 1.0}
-            for dest, p in sub.items():
-                out[dest] = out.get(dest, 0.0) + prob * p
-        return out
-
-    responses = [resolve(i, set()) for i in range(n)]
-    _RESPONSE_CACHE[key] = responses
-    return responses
+    jail = _jail_index()
+    # 0..n-1 — свободный игрок. В состояниях n, n+1, n+2 осталось 3, 2, 1 попытки.
+    responses = _landing_responses(False, False, jail_state=n)
+    transitions = []
+    for state in range(n + 3):
+        row = [0.0] * (n + 3)
+        pos = jail if state >= n else state
+        for move, is_double in _DICE:
+            if state in (n, n + 1) and not is_double:
+                row[state + 1] += 1 / 36
+                continue
+            # При дубле или на последней попытке игрок выходит и двигается.
+            for dest, probability in responses[(pos + move) % n].items():
+                row[dest] += probability / 36
+        transitions.append(row)
+    return transitions
 
 
 def _traffic():
-    """Вероятность попадания на клетку за ход с учётом тюрьмы и карточек."""
-    key = len(BOARD)
-    cached = _TRAFFIC_CACHE.get(key)
-    if cached is not None:
-        return cached
+    """Средняя частота посещений за 120 бросков, без досрочного выхода за плату."""
     n = len(BOARD)
-    jail = _jail_index()
-    responses = _traffic_responses(False, False)
-    # Состояния: 0..n-1 — свободный игрок на клетке; n..n+2 — в тюрьме
-    # с 3, 2 и 1 оставшейся попыткой выбросить дубль.
-    states = n + 3
-    transitions = []
-    landings = []
-    for state in range(states):
-        nxt = [0.0] * states
-        land = [0.0] * n
-        for move, is_double in _DICE:
-            p = 1.0 / 36.0
-            if state < n:
-                for dest, q in responses[(state + move) % n].items():
-                    if dest == n:
-                        nxt[n + 2] += p * q
-                    else:
-                        nxt[dest] += p * q
-                        land[dest] += p * q
-                continue
-            attempts = n + 2 - state + 1  # 3, 2, 1
-            if is_double or attempts == 1:
-                for dest, q in responses[(jail + move) % n].items():
-                    if dest == n:
-                        nxt[n + 2] += p * q
-                    else:
-                        nxt[dest] += p * q
-                        land[dest] += p * q
-            else:
-                nxt[state + 1] += p
-        transitions.append(nxt)
-        landings.append(land)
-    dist = [0.0] * states
+    if n in _TRAFFIC_CACHE:
+        return _TRAFFIC_CACHE[n]
+    transitions = _traffic_transitions()
+    rolls = 120
+    dist = [0.0] * len(transitions)
     dist[0] = 1.0
     traffic = [0.0] * n
-    for _ in range(120):
-        nxt_state = [0.0] * states
+    for _ in range(rolls):
+        next_dist = [0.0] * len(transitions)
         for state, value in enumerate(dist):
-            if not value:
-                continue
-            for dest, p in enumerate(landings[state]):
-                if p:
-                    traffic[dest] += value * p
-            for dest, p in enumerate(transitions[state]):
-                if p:
-                    nxt_state[dest] += value * p
-        dist = nxt_state
-    _TRAFFIC_CACHE[key] = [value / 120.0 for value in traffic]
-    return _TRAFFIC_CACHE[key]
+            for dest, prob in enumerate(transitions[state]):
+                if prob:
+                    next_dist[dest] += value * prob
+        dist = next_dist
+        # Ожидание в тюрьме не считается посещением клетки на поле.
+        for i in range(n):
+            traffic[i] += dist[i]
+    _TRAFFIC_CACHE[n] = [value / rolls for value in traffic]
+    return _TRAFFIC_CACHE[n]
 
 
 class MathBot:
@@ -340,10 +282,7 @@ class MathBot:
 
     def _build_need(self, game, player):
         """Минимальная стоимость дома в уже готовой к застройке монополии."""
-        candidates = game.developable(player)
-        if not candidates:
-            return 0
-        return min(BOARD[i].build for i in candidates)
+        return min((BOARD[i].build for i in game.build_sites(player)), default=0)
 
     def _would_complete(self, game, owner_id, lot):
         tile = BOARD[lot]
@@ -797,6 +736,3 @@ class MathBot:
             if score > best_score:
                 best_score, best_lot = score, lot
         return best_lot
-
-
-

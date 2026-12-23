@@ -27,7 +27,7 @@ import sys
 from typing import Any, Iterable
 
 from engine import BOARD, Game
-from ml.features import active_players, feature_vector, simple_features
+from ml.features import FORECAST_INDICES, active_players, feature_vector, simple_features
 from ml.snapshot import copy_game
 
 BANK_KINDS = ("mortgage", "redeem", "sell_building", "sell_group")
@@ -54,7 +54,7 @@ class ActionScore:
 def win_probability(model, game: Game, player_id: int) -> float:
     """Вероятность победы игрока по всем активным участникам партии.
 
-    Признаки считаются заново для каждого активного игрока. Выбывший игрок
+    При переборе цены повторно используем признаки поля. Выбывший игрок
     имеет вероятность 0; если в партии остался один активный игрок, Softmax
     возвращает для него 1.
     """
@@ -68,7 +68,28 @@ def win_probability(model, game: Game, player_id: int) -> float:
             break
     if target_index is None:
         return 0.0
-    vectors = [feature_vector(game, player) for player in active]
+    # Пропускаем расчёт только у модели, обученной без прогнозов.
+    skip_forecast = (
+        getattr(model, "metadata", {}).get("model_version") == "four_players_20"
+        and all(model.weights[i] == 0 for i in FORECAST_INDICES)
+    )
+
+    def features(player):
+        if skip_forecast:
+            return feature_vector(game, player, with_forecast=False)
+        return feature_vector(game, player)
+
+    cache = getattr(game, "_ml_cache", None)
+    if cache is None:
+        vectors = [features(player) for player in active]
+    else:
+        # Из 23 признаков только первый зависит от суммы денег.
+        key = ("vectors", skip_forecast, tuple(game.owners), tuple(game.levels), tuple(game.mortgaged),
+               game.active, game.phase, game.doubles,
+               tuple((p.id, p.pos, p.jail) for p in active))
+        if key not in cache:
+            cache[key] = [features(p)[1:] for p in active]
+        vectors = [(p.cash,) + tail for p, tail in zip(active, cache[key])]
     probabilities = model.probabilities(vectors)
     if len(probabilities) != len(active):
         raise ValueError("Модель вернула неверное число вероятностей.")

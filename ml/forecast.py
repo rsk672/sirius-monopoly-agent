@@ -460,6 +460,39 @@ def forecast_features(game, player) -> tuple[float, float, float]:
     if not schedule:
         return 0.0, 0.0, 0.0
 
+    if not hasattr(game, "_ml_cache"):
+        return _forecast_direct(game, player, schedule, active)
+
+    # Для каждого участника траектория вычисляется один раз на состояние
+    # поля, даже когда мы считаем вероятность победы всех четырёх игроков.
+    cache = game._ml_cache
+    field = (tuple(game.owners), tuple(game.levels), tuple(game.mortgaged),
+             tuple(p.id for p in active))
+    moves = {}
+    counts = defaultdict(int)
+    net = 0.0
+    results = []
+    for player_id, doubles in schedule:
+        mover = game.players[player_id]
+        if player_id not in moves:
+            key = ("moves", field, player_id, mover.pos, mover.jail, doubles)
+            if key not in cache:
+                table = cache.setdefault(("cash", field, player_id), {})
+                start = ("starts", mover.pos, mover.jail, doubles)
+                if start not in cache:
+                    cache[start] = _starts(mover.pos, mover.jail, doubles)
+                cache[key] = _three_turns(game, mover, doubles, table, cache[start])
+            moves[player_id] = cache[key]
+        net += moves[player_id][counts[player_id]][player.id]
+        counts[player_id] += 1
+        if player_id == player.id:
+            results.append(net)
+
+    return tuple(results)
+
+
+def _forecast_direct(game, player, schedule, active):
+    """Расчёт без кэша для генерации обучающих позиций и проверки оптимизации."""
     distributions = {
         p.id: {(p.pos, p.jail): 1.0}
         for p in active
@@ -497,3 +530,35 @@ def _accumulate_cash(expected: list[float], cash, probability: float) -> None:
     if probability:
         for index, amount in enumerate(cash):
             expected[index] += amount * probability
+
+
+def _starts(pos, jail, doubles):
+    """Распределение стартовых клеток на 3 хода. Не зависит от владельцев."""
+    distribution = {(pos, jail): 1.0}
+    starts = []
+    for turn in range(3):
+        starts.append(tuple(distribution.items()))
+        if turn == 2:
+            break
+        following = defaultdict(float)
+        for (start, remaining), weight in distribution.items():
+            profile = movement_profile(start, remaining, doubles if turn == 0 else 0)
+            for state, probability in profile.end_distribution:
+                following[state] += weight * probability
+        distribution = following
+    return tuple(starts)
+
+
+def _three_turns(game, mover, doubles, table, starts):
+    """Ожидаемые изменения денег всех игроков за каждый ход данного игрока."""
+    steps = []
+    for turn, states in enumerate(starts):
+        cash = _zero_cash(game)
+        for (pos, jail), weight in states:
+            key = (pos, jail, doubles if turn == 0 else 0)
+            if key not in table:
+                _, table[key] = turn_outcomes(game, mover, start_pos=pos,
+                                              start_jail=jail, start_doubles=key[2])
+            _accumulate_cash(cash, table[key], weight)
+        steps.append(cash)
+    return steps

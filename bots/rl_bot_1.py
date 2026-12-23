@@ -25,6 +25,7 @@ Softmax-модель из ``ml/data/model.json``:
 """
 from __future__ import annotations
 
+from copy import copy
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +121,10 @@ class RLBot1:
 
     def choose_action(self, game) -> dict[str, Any]:
         """Выбрать одно законное действие для текущего игрока."""
+        # Кэш принадлежит только одному решению и его гипотетическим веткам.
+        # Исходная партия и другие боты его не видят.
+        game = copy(game)
+        game._ml_cache = {}
         phase = game.phase
         if phase == "end":
             raise ValueError("Партия завершена, действия недоступны.")
@@ -361,23 +366,22 @@ class RLBot1:
         if not actions:
             raise ValueError("В фазе броска нет доступных действий.")
 
+        # Как и раньше, продажу и залог рассматриваем только в плане финансирования.
+        candidates = [
+            a for a in actions if a["type"] not in ("mortgage", "sell_building", "sell_group")
+        ]
+        seen = {_action_key(a) for a in candidates}
+        need_money = self._underfunded_actions(game, seen)
+        if len(candidates) == 1 and not need_money:
+            return candidates[0]
+
         scored: list[ActionScore] = []
-        seen: set[tuple] = set()
-        for action in actions:
-            # Залог и продажа построек допустимы только при непосредственной
-            # нехватке денег, поэтому в обычном переборе фазы броска они не
-            # участвуют. Иначе линейная модель может предпочитать продавать
-            # и снова строить дома без необходимости в средствах.
-            if action.get("type") in (
-                "mortgage", "sell_building", "sell_group",
-            ):
-                continue
-            seen.add(_action_key(action))
+        for action in candidates:
             probability = evaluate_action(self.model, game, action)
             scored.append(ActionScore(dict(action), probability))
 
         funded_plans: dict[tuple, list[dict[str, Any]]] = {}
-        for action in self._underfunded_actions(game, seen):
+        for action in need_money:
             evaluated = self._evaluate_funded(game, action)
             if evaluated is None:
                 continue

@@ -7,14 +7,14 @@
 """
 from __future__ import annotations
 
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 import pickle
 from random import Random
 from typing import Any
 
-from engine import Game, UINT32, random_streams
+from engine import Game, Player, UINT32, random_streams
 
 
 @dataclass
@@ -73,12 +73,35 @@ def capture_game(game: Game, meta: dict[str, Any] | None = None) -> GameSnapshot
 
 
 def copy_game(game: Game, seed: int | None = None) -> Game:
-    """Сделать независимую копию партии для моделирования действия.
+    """Скопировать партию для моделирования действия.
+
+    Внутренние копии одного решения RL-бота с _ml_cache хранят только
+    состояние для game.apply. Между ними разделяется кэш вычислений.
+    Обычные вызовы (включая датасет) копируют полную игру.
 
     Без ``seed`` RNG-потоки копируются как есть — это нужно, чтобы разыграть
     случайное действие из того же состояния. Если ``seed`` передан, будущая
     случайность копии пересоздаётся, как при восстановлении продолжения.
     """
+    if seed is None and hasattr(game, "_ml_cache"):
+        # Для одного game.apply нужны только данные игрового поля и игроков.
+        # Стратегии, RNG ботов и журналы в симуляции одного действия не нужны.
+        clone = copy(game)
+        clone.logger = None
+        clone.record = False
+        clone.events, clone.trade_history = [], []
+        clone.players = [
+            Player(p.id, p.name, kind=p.kind, cash=p.cash, pos=p.pos, out=p.out,
+                   jail=p.jail, tokens=list(p.tokens), last_roll=list(p.last_roll))
+            for p in game.players
+        ]
+        for attr in ("rng", "owners", "levels", "mortgaged", "last_move", "sent_trades",
+                     "bankruptcies", "bankruptcy_details", "winner_ids", "dice", "last_card"):
+            setattr(clone, attr, copy(getattr(game, attr)))
+        clone.debts = deepcopy(game.debts)
+        clone.auction = deepcopy(game.auction)
+        clone.trade = deepcopy(game.trade)
+        return clone
     clone = _deepcopy_game(game)
     if seed is not None:
         reseed_game(clone, seed)

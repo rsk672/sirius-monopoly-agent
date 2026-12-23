@@ -29,7 +29,7 @@ from ml.snapshot import capture_game, state_fingerprint
 
 def make_snapshot(n=2, out_ids=()):
     players = [
-        BotConfig(f"Бот {seat + 1}", "analyzing", {}).create(seat, 123)
+        BotConfig(f"Бот {seat + 1}", "experienced", {}).create(seat, 123)
         for seat in range(n)
     ]
     game = Game(players, seed=123, record=False)

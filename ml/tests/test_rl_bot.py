@@ -325,8 +325,7 @@ class RLBotTests(unittest.TestCase):
         with patch("bots.rl_bot_1.evaluate_action", side_effect=scoring):
             action = bot.choose_action(game)
         self.assertEqual(action, {"type": "roll"})
-        self.assertTrue(seen)
-        self.assertTrue(all(item.get("type") != "mortgage" for item in seen))
+        self.assertEqual(seen, [], "Единственное решение не требует оценки модели")
 
     # ------------------------------------------------------------------
     # Фазы долга, перевода и ответа

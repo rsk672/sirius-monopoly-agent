@@ -46,6 +46,9 @@ FEATURE_NAMES = SIMPLE_FEATURE_NAMES + (
     "nearest_cost_second_24",
 )
 assert len(FEATURE_NAMES) == FEATURE_COUNT
+FORECAST_INDICES = tuple(
+    i for i, name in enumerate(FEATURE_NAMES) if name.startswith("forecast_net_")
+)
 
 PROPERTY_KINDS = frozenset(("lot", "station", "utility"))
 PROPERTY_INDICES = tuple(
@@ -407,7 +410,7 @@ def nearest_features(game, player) -> tuple:
     return tuple(result)
 
 
-def feature_vector(game, player) -> tuple:
+def feature_vector(game, player, *, with_forecast: bool = True) -> tuple:
     """Все 23 признака игрока в порядке ``FEATURE_NAMES``."""
     # Локальный импорт разрывает цикл features <-> forecast.
     from ml.forecast import forecast_features
@@ -415,6 +418,6 @@ def feature_vector(game, player) -> tuple:
     return (
         simple_features(game, player)
         + field_features(game, player)
-        + forecast_features(game, player)
+        + (forecast_features(game, player) if with_forecast else (0.0,) * len(FORECAST_INDICES))
         + nearest_features(game, player)
     )

@@ -61,6 +61,35 @@ class MathBotTests(unittest.TestCase):
         self.player.cash += 50
         self.assertEqual(self.bot.choose_action(self.game), {"type": "buy"})
 
+    def test_sell_spare_lot_to_pay_for_building(self):
+        for i in (*GROUPS[0], 6):
+            self.game.owners[i] = self.player.id
+        self.player.cash = 0
+        sale = self.bot.choose_action(self.game)
+        self.assertEqual(sale, {"type": "sell", "lot": 6, "buyer": 1, "price": BOARD[6].price})
+        self.assertTrue(self.game.apply(sale))
+        self.assertTrue(self.game.apply({"type": "accept"}))
+        build = self.bot.choose_action(self.game)
+        self.assertEqual(build["type"], "build")
+        self.assertTrue(self.game.apply(build))
+
+    def test_sale_checks_buyer_and_does_not_repeat_rejections(self):
+        for i in (*GROUPS[0], 6):
+            self.game.owners[i] = self.player.id
+        self.player.cash = 0
+        self.game.players[1].cash = BOARD[6].price - 1
+        self.assertNotEqual(self.bot.choose_action(self.game)["type"], "sell")
+        self.game.players[1].cash += 1
+        self.game.owners[8] = self.game.owners[9] = 1
+        self.assertNotEqual(self.bot.choose_action(self.game)["type"], "sell")
+        self.game.owners[8] = self.game.owners[9] = -1
+        self.assertTrue(self.game.apply(self.bot.choose_action(self.game)))
+        self.assertTrue(self.game.apply({"type": "reject"}))
+        self.assertNotEqual(self.bot.choose_action(self.game)["type"], "sell")
+        self.game.trade_count = 0
+        self.game.sent_trades.clear()
+        self.assertNotEqual(self.bot.choose_action(self.game)["type"], "sell")
+
 
 class IntegrationTests(unittest.TestCase):
     def test_experienced_and_llm_fallback_still_available(self):

@@ -9,6 +9,7 @@
 - Стройка: выбирает дом/отель с максимальным приростом ожидаемой ренты на вложенный доллар.
 - Залоги и долги: выкупает залоги по доходности; при долге выбирает действие с минимальной потерей капитала и будущей ренты.
 - Торговля: выкупает недостающие участки своих монополий и блокирует чужие; не отдаёт сопернику клетку, завершающую его монополию.
+- Продажа: если не хватает денег на стройку, предлагает одиночный участок по номиналу.
 - Тюрьма: сравнивает ожидаемую выгоду выхода с расходами/риском на поле; выходит на свободной доске и сидит при опасной.
 - Все действия проверяются по `game.actions()` и `game.bank_options()`, бот не выбирает недопустимых действий.
 """
@@ -127,11 +128,13 @@ def _traffic():
 class MathBot:
     """Стратегия, принимающая решения по ожидаемой доходности и риску."""
 
-    # Предельные наценки на аукционе/в сделке сверх номинала.
-    COMPLETE_CAP = 1.85
-    BLOCK_CAP = 1.50
-    SYNERGY_CAP = 1.55
+    # Эвристические лимиты в долях номинала. Их можно менять в экспериментах.
+    COMPLETE_CAP = 1.85  # последний участок для нашего района
+    BLOCK_CAP = 1.50     # помешать сопернику собрать район
+    SYNERGY_CAP = 1.55   # у нас уже есть участок в районе
     STATION_CAP = (1.00, 1.25, 1.45, 1.55)
+    TRAFFIC_SCALE = 1500     # масштаб для перевода средней ренты за бросок в оценку лота
+    TRAFFIC_DISCOUNT = 0.75  # запас на погрешность оценки
 
     def __init__(self, reserve=None):
         # reserve оставлен в сигнатуре для совместимости с общим bot_params.
@@ -333,12 +336,12 @@ class MathBot:
                 cap = nominal * (1.20 if owned >= 2 else 1.12)
         if game.mortgaged[lot]:
             cap -= tile.mortgage + tile.interest
-        # Немного учитываем реальный трафик: редкие дорогие одиночки дешевле.
+        # Низкая посещаемость ограничивает наценку за участок в неполном районе.
         traffic = _traffic()[lot]
         if tile.kind == "lot" and not self._would_complete(game, player.id, lot) \
                 and not self._blocks_opponent(game, player, lot):
-            fair = traffic * 1500 * max(1, tile.base)
-            cap = min(cap, max(float(nominal), fair * 0.75))
+            fair = traffic * self.TRAFFIC_SCALE * max(1, tile.base)
+            cap = min(cap, max(float(nominal), fair * self.TRAFFIC_DISCOUNT))
         return max(1, int(cap))
 
     def _max_offer(self, game, player, lot, reserve, completes=False):
@@ -604,11 +607,16 @@ class MathBot:
             if lot is not None:
                 return {"type": "redeem", "lot": lot}
 
+        build_floor = max(25, min(reserve, int(expense * 0.9) + 30))
         if "build" in actions:
-            build_floor = max(25, min(reserve, int(expense * 0.9) + 30))
             lot = self._pick_build(game, player, build_floor)
             if lot is not None:
                 return {"type": "build", "lot": lot}
+
+        if "sell" in actions and game.trade_count == 0:
+            sale = self._sell_for_build(game, player, build_floor)
+            if sale is not None:
+                return sale
 
         if "redeem" in actions:
             lot = self._pick_redeem(game, player, actions, reserve, complete_only=False)
@@ -648,6 +656,36 @@ class MathBot:
         if ("bail" in actions and move_value > 55.0
                 and player.cash >= 50 + max(25, reserve // 2)):
             return {"type": "bail"}
+        return None
+
+    def _sell_for_build(self, game, player, build_floor):
+        """Продаём один наименее доходный одиночный участок ради ближайшей стройки."""
+        cost = self._build_need(game, player)
+        shortfall = cost + build_floor - player.cash
+        if not cost or shortfall <= 0:
+            return None
+
+        # Пока отказ виден в истории, повторно ту же цену покупателю не предлагаем.
+        refused = {
+            (t["lot"], t["buyer"], t["price"]) for t in game.trade_history
+            if t["type"] == "reject" and t["seller"] == player.id
+        }
+        traffic = _traffic()
+        lots = sorted(game.own_sale_lots(player), key=lambda i: traffic[i] * BOARD[i].base)
+        for lot in lots:
+            tile = BOARD[lot]
+            if tile.kind != "lot" or game.mortgaged[lot] or tile.price < shortfall:
+                continue
+            if self._own_in_group(game, player, lot):
+                continue
+            for buyer in game.players:
+                if buyer.out or buyer.id == player.id or game.trade_limit(buyer, lot) < tile.price:
+                    continue
+                if self._would_complete(game, buyer.id, lot):
+                    continue
+                if (lot, buyer.id, tile.price) in refused:
+                    continue
+                return {"type": "sell", "buyer": buyer.id, "lot": lot, "price": tile.price}
         return None
 
     def _offer(self, game, player, actions, reserve):

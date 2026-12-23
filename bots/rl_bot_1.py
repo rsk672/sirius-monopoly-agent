@@ -1,4 +1,4 @@
-"""RL-бот ``rl_bot_1``: одношаговый выбор действий и аукционная стратегия.
+"""RL-бот ``rl_bot_1``: план до ближайшего броска и аукционная стратегия.
 
 Стратегия использует только существующие правила движка и общую
 Softmax-модель из ``ml/data/model.json``:
@@ -6,9 +6,9 @@ Softmax-модель из ``ml/data/model.json``:
 * в фазе покупки сравнивает прямую покупку и аукцион по трём прогнозам
   ``ml.auction.forecast_auction``; при нехватке денег получает их законными
   банковскими операциями;
-* перед броском сравнивает все доступные законные действия (бросок,
-  строительство, продажа построек, выкуп залога, выход из тюрьмы) по
-  вероятности победы после одного действия;
+* перед броском сравнивает немедленный бросок с планами подготовки
+  (строительство, выкуп или выход из тюрьмы). Каждый план оценивается
+  после одного броска, с усреднением по его возможным исходам;
 * при нехватке денег на строительство, выкуп или штраф в тюрьме сначала
   получает требуемую сумму жадным алгоритмом ``ml.actions.plan_funding``;
 * добровольный залог и добровольная продажа построек без непосредственной
@@ -31,13 +31,12 @@ from typing import Any
 
 from engine import BOARD, GROUPS
 from ml.actions import (
-    ActionScore,
     CannotRaiseFundsError,
     available_actions,
     choose_best_action,
     evaluate_action,
     plan_funding,
-    win_probability,
+    required_cash,
 )
 from ml.auction import (
     AuctionBidRounds,
@@ -47,7 +46,7 @@ from ml.auction import (
     forecast_auction,
 )
 from ml.model import SoftmaxModel
-from ml.snapshot import copy_game
+from ml.snapshot import copy_game, state_fingerprint
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "ml" / "data" / "model.json"
@@ -97,6 +96,8 @@ class RLBot1:
         self.model = SoftmaxModel.load(path)
         # Кэш расчёта максимальных ставок на время одного аукциона.
         self._auction_cache: dict[tuple, AuctionBidRounds] = {}
+        # Следующие шаги выбранного плана и ожидаемая позиция перед каждым.
+        self._roll_plan: list[tuple[tuple, dict[str, Any]]] = []
 
     # ------------------------------------------------------------------
     # Копирование стратегии при моделировании действий
@@ -113,6 +114,7 @@ class RLBot1:
         clone.model_path = self.model_path
         clone.model = self.model
         clone._auction_cache = {}
+        clone._roll_plan = [(state, dict(step)) for state, step in self._roll_plan]
         return clone
 
     # ------------------------------------------------------------------
@@ -121,6 +123,15 @@ class RLBot1:
 
     def choose_action(self, game) -> dict[str, Any]:
         """Выбрать одно законное действие для текущего игрока."""
+        if self._roll_plan:
+            expected, step = self._roll_plan[0]
+            if (game.phase == "roll" and state_fingerprint(game) == expected
+                    and step in available_actions(game)):
+                self._roll_plan.pop(0)
+                return dict(step)
+            # Партия пошла иначе. Ничего из прежнего плана не выполняем.
+            self._roll_plan.clear()
+
         # Кэш принадлежит только одному решению и его гипотетическим веткам.
         # Исходная партия и другие боты его не видят.
         game = copy(game)
@@ -300,18 +311,6 @@ class RLBot1:
                         result.append(action)
         return result
 
-    def _required_money(self, game, action: dict[str, Any]) -> int:
-        kind = action.get("type")
-        if kind == "bail":
-            return BAIL_COST
-        lot = action.get("lot")
-        if kind == "build":
-            return BOARD[lot].build
-        if kind == "redeem":
-            tile = BOARD[lot]
-            return tile.mortgage + tile.interest
-        raise ValueError(f"Действие не требует получения денег: {action!r}.")
-
     @staticmethod
     def _funding_excluded_lots(action: dict[str, Any]) -> frozenset[int]:
         """Объекты, которые нельзя трогать при сборе денег под действие.
@@ -325,96 +324,56 @@ class RLBot1:
         tile = BOARD[action["lot"]]
         return frozenset(GROUPS.get(tile.group, ()))
 
-    def _evaluate_funded(
-        self,
-        game,
-        action: dict[str, Any],
-    ) -> tuple[ActionScore, list[dict[str, Any]]] | None:
-        """Оценить действие, предварительно получив необходимые средства.
-
-        Генерируется жадный законный план ``plan_funding``, затем на
-        независимой копии партии выполняются его шаги и само действие. Если
-        получить средства или выполнить действие законно нельзя, кандидат
-        пропускается. Возвращаются оценка и уже рассчитанный план, чтобы не
-        запускать его повторно при выборе этого действия.
-        """
-        player = game.actor
-        needed = self._required_money(game, action)
-        if financial_capacity(game, player) < needed:
-            return None
-        excluded = self._funding_excluded_lots(action)
-        try:
-            plan = plan_funding(
-                self.model, game, needed, excluded_lots=excluded,
-            )
-        except CannotRaiseFundsError:
-            return None
-        if not plan and player.cash < needed:
-            return None
-        clone = copy_game(game)
-        for step in plan:
-            if not clone.apply(step):
+    def _prepare_roll_plan(self, game, goal):
+        """Применить подготовку на копии. Бросок оставляем для оценки."""
+        funding = []
+        cost = required_cash(game, goal)
+        if game.actor.cash < cost:
+            try:
+                funding = plan_funding(
+                    self.model, game, cost,
+                    excluded_lots=self._funding_excluded_lots(goal),
+                )
+            except CannotRaiseFundsError:
                 return None
-        if not clone.apply(action):
-            return None
-        probability = win_probability(self.model, clone, player.id)
-        return ActionScore(dict(action), probability), [dict(step) for step in plan]
+
+        probe = copy_game(game)
+        plan = []
+        for step in [*funding, goal]:
+            plan.append((state_fingerprint(probe), step))
+            if not probe.apply(step):
+                return None
+        plan.append((state_fingerprint(probe), {"type": "roll"}))
+        return probe, plan
 
     def _choose_roll(self, game) -> dict[str, Any]:
-        player = game.actor
+        """Сравнить планы по ожидаемой оценке после ближайшего броска.
+
+        У каждого плана одна цель, например постройка дома. Перед ней
+        возможны несколько шагов финансирования. Последний шаг всегда roll.
+        """
+        roll = {"type": "roll"}
         actions = available_actions(game)
-        if not actions:
-            raise ValueError("В фазе броска нет доступных действий.")
+        if roll not in actions:
+            raise ValueError("В фазе броска недоступен бросок.")
 
-        # Как и раньше, продажу и залог рассматриваем только в плане финансирования.
-        candidates = [
-            a for a in actions if a["type"] not in ("mortgage", "sell_building", "sell_group")
-        ]
-        seen = {_action_key(a) for a in candidates}
-        need_money = self._underfunded_actions(game, seen)
-        if len(candidates) == 1 and not need_money:
-            return candidates[0]
+        # Те же цели, что и прежде. Залог и продажа — шаги финансирования.
+        goals = [a for a in actions if a["type"] in ("build", "redeem", "bail", "release")]
+        underfunded = self._underfunded_actions(game, {_action_key(a) for a in goals})
+        if not goals and not underfunded:
+            return roll
 
-        scored: list[ActionScore] = []
-        for action in candidates:
-            probability = evaluate_action(self.model, game, action)
-            scored.append(ActionScore(dict(action), probability))
-
-        funded_plans: dict[tuple, list[dict[str, Any]]] = {}
-        for action in need_money:
-            evaluated = self._evaluate_funded(game, action)
-            if evaluated is None:
+        best_score = evaluate_action(self.model, game, roll)
+        best_action = roll
+        for goal in goals + underfunded:
+            prepared = self._prepare_roll_plan(game, goal)
+            if prepared is None:
                 continue
-            candidate, plan = evaluated
-            scored.append(candidate)
-            funded_plans[_action_key(action)] = plan
+            probe, plan = prepared
+            score = evaluate_action(self.model, probe, roll)
+            if score > best_score:
+                best_score = score
+                _, best_action = plan[0]
+                self._roll_plan = plan[1:]
 
-        best: ActionScore | None = None
-        for candidate in scored:
-            if best is None or candidate.probability > best.probability:
-                best = candidate
-
-        if best is None:
-            # Всегда остаётся хотя бы бросок; защита от неконсистентного
-            # состояния движка.
-            return {"type": "roll"} if "roll" in game.actions() else dict(actions[0])
-
-        chosen = best.action
-        kind = chosen.get("type")
-        if kind in ("build", "redeem", "bail"):
-            cost = self._required_money(game, chosen)
-            if player.cash < cost:
-                plan = funded_plans.get(_action_key(chosen))
-                if plan is None:
-                    try:
-                        plan = plan_funding(
-                            self.model, game, cost,
-                            excluded_lots=self._funding_excluded_lots(chosen),
-                        )
-                    except CannotRaiseFundsError:
-                        plan = []
-                if plan:
-                    # Выполняем первый шаг жадного получения денег; движок
-                    # снова вызовет бота после каждого законного действия.
-                    return dict(plan[0])
-        return chosen
+        return best_action

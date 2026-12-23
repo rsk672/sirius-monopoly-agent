@@ -543,6 +543,16 @@ class DebtPhaseTests(unittest.TestCase):
         self.assertEqual(clone.active, 1)
         self.assertEqual(clone.players[1].cash, game.players[1].cash + 60)
 
+    def test_finished_game_uses_result_even_with_several_survivors(self):
+        game = make_game(n=3)
+        game.players[0].cash += 10
+        game.players[1].cash += 10
+        game._finish("capital")
+        model = RecordingModel()
+        self.assertEqual([win_probability(model, game, i) for i in range(3)],
+                         [0.5, 0.5, 0.0])
+        self.assertEqual(model.calls, [])
+
     def test_win_probability_of_inactive_player_is_zero(self):
         game = make_game(n=2)
         game.players[1].out = True

@@ -55,6 +55,27 @@ def make_model(weights):
     )
 
 
+class RollHorizonRegressionTests(unittest.TestCase):
+    def test_seed_91002_round_20(self):
+        # Сохранённая позиция перед решением RL. До исправления бот
+        # закладывал 21 ради выкупа 14 и тут же выкупал 21 с процентами.
+        game = make_game(n=4, seed=91002)
+        game.round, game.active = 20, 3
+        for p, cash, pos in zip(game.players, (1559, 291, 1045, 27), (24, 31, 18, 38)):
+            p.cash, p.pos = cash, pos
+        holdings = (
+            (12,), (1, 9, 13, 19, 24, 26, 34, 39),
+            (3, 5, 6, 8, 15, 16, 18, 27, 29), (14, 21, 23, 25, 31, 32, 37),
+        )
+        for owner, lots in enumerate(holdings):
+            for lot in lots:
+                game.owners[lot] = owner
+        game.mortgaged[14] = True
+        before = state_fingerprint(game, include_rng=True)
+        self.assertEqual(RLBot1().choose_action(game), {"type": "roll"})
+        self.assertEqual(state_fingerprint(game, include_rng=True), before)
+
+
 class RLBotTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -193,6 +214,64 @@ class RLBotTests(unittest.TestCase):
         self.assertIn(action, available_actions(game))
         self.assert_legal(game, action)
         self.assertEqual(state_fingerprint(game, include_rng=True), before)
+
+    def test_direct_and_funded_plans_score_the_same_roll(self):
+        # На строительство хватает денег. Для выкупа станции 5 нужна
+        # закладка станции 15. Все варианты оцениваются после броска.
+        game = make_game(cash=60)
+        for lot in (1, 3, 5, 15):
+            game.owners[lot] = 0
+        game.mortgaged[5] = True
+        bot = self.make_bot({0: 0.01})
+        before = state_fingerprint(game, include_rng=True)
+        seen = []
+
+        def score(model, probe, action):
+            self.assertEqual(action, {"type": "roll"})
+            self.assertEqual(probe.actor.id, 0)
+            seen.append((probe.actor.cash, probe.mortgaged[5], sum(probe.levels)))
+            return 0.8 if not probe.mortgaged[5] else 0.2
+
+        with patch("bots.rl_bot_1.evaluate_action", side_effect=score):
+            first = bot.choose_action(game)
+        self.assertIn((60, True, 0), seen)
+        self.assertIn((10, True, 1), seen)
+        self.assertIn((50, False, 0), seen)
+        self.assertEqual(state_fingerprint(game, include_rng=True), before)
+        self.assertEqual(first, {"type": "mortgage", "lot": 15})
+        self.assertTrue(game.apply(first))
+        # Повторный поиск поменял бы цель. Ожидаем исполнение до броска.
+        with patch.object(bot, "_choose_roll", side_effect=AssertionError):
+            second = bot.choose_action(game)
+            self.assertEqual(second, {"type": "redeem", "lot": 5})
+            self.assertTrue(game.apply(second))
+            self.assertEqual(bot.choose_action(game), {"type": "roll"})
+        self.assertEqual(bot._roll_plan, [])
+
+    def test_changed_position_discards_unfinished_plan(self):
+        game = make_game(cash=10)
+        game.owners[1] = game.owners[3] = game.owners[5] = 0
+        bot = self.make_bot({15: 1.0})
+        self.assertTrue(game.apply(bot.choose_action(game)))
+        self.assertTrue(game.mortgaged[5])
+        # Цель всё ещё доступна, но состояние уже не то, которое оценивали.
+        game.players[1].cash += 1
+        with patch.object(bot, "_choose_roll", return_value={"type": "roll"}) as choose:
+            self.assertEqual(bot.choose_action(game), {"type": "roll"})
+            choose.assert_called_once()
+        self.assertEqual(bot._roll_plan, [])
+
+    def test_snapshot_keeps_its_own_copy_of_the_plan(self):
+        bot = BotConfig("RL", "rl", {}).create(0, 7)
+        bot.strategy.model = make_model({15: 1.0})
+        game = Game([bot, Player(1, "B")], seed=7, record=False)
+        bot.cash = 10
+        game.owners[1] = game.owners[3] = game.owners[5] = 0
+        self.assertTrue(game.apply(bot.choose_action(game)))
+        saved = copy_game(game)
+        self.assertEqual(saved.actor.choose_action(saved), {"type": "build", "lot": 1})
+        self.assertEqual(len(bot.strategy._roll_plan), 2)
+        self.assertEqual(bot.choose_action(game), {"type": "build", "lot": 1})
 
     def test_roll_phase_build_gets_funding_without_mortgaging_target_group(self):
         game = make_game(2, cash=10)

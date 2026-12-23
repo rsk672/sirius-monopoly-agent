@@ -58,6 +58,10 @@ def win_probability(model, game: Game, player_id: int) -> float:
     имеет вероятность 0; если в партии остался один активный игрок, Softmax
     возвращает для него 1.
     """
+    # Бросок может завершить партию, в том числе по лимиту раундов.
+    # Известный результат важнее прогноза. Ничья делит очко.
+    if game.phase == "end" and game.winner_ids:
+        return 1.0 / len(game.winner_ids) if player_id in game.winner_ids else 0.0
     active = active_players(game)
     if not active:
         return 0.0
@@ -240,7 +244,20 @@ def _evaluate_roll_action(
             return total / domain
         return win_probability(model, clone, player_id)
 
-    return explore(())
+    # Первые два обращения — два кубика. Для правил и признаков важны
+    # сумма и дубль. Например, 1+5 и 2+4 эквивалентны, а 3+3 — нет.
+    # Считаем 15 разных веток, сохраняя кратность и порядок всех 36 пар.
+    scores = {}
+    total = 0.0
+    for first in range(6):
+        subtotal = 0.0
+        for second in range(6):
+            key = (first + second, first == second)
+            if key not in scores:
+                scores[key] = explore((first, second))
+            subtotal += scores[key]
+        total += subtotal / 6
+    return total / 6
 
 
 def evaluate_action(

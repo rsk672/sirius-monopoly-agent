@@ -107,7 +107,7 @@ class ContractTests(unittest.TestCase):
             self.assertIn(bot_step(g)["type"], ("keep_mortgage", "redeem"))
             self.assertEqual(self.s.requests_used, int(llm))
 
-    def test_malformed_price_falls_back_to_analyzing(self):
+    def test_malformed_price_falls_back_to_experienced(self):
         g = self.game(max_calls_per_decision=1)
         g.phase = "buy"
         g.actor.pos = 11

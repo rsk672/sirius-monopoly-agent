@@ -1,13 +1,13 @@
 [config]
 # Всего партий. Каждая партия играется на новом seed со случайной рассадкой ботов.
-round_count = 100
+round_count = 500
 seed_start = 1
 log_round_events = false
 verbose_log = false
 workers = 8
 bots = [
-    { name = "AnalizingBot1",   class = "analyzing", config = { } },
-    { name = "AnalizingBot2", class = "analyzing", config = { } },
-    { name = "SmartBot", class = "smart", config = { } },
-    { name = "HunterBot", class = "hunter", config = { } },
+    { name = "E1",   class = "experienced", config = { reserve = 0 } },
+    { name = "E2", class = "experienced", config = { reserve = 150 } },
+    { name = "E3", class = "experienced", config = { reserve = 300 } },
+    { name = "M", class = "math", config = {  } },
 ]

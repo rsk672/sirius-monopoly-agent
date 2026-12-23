@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import type { Catalog, Requests } from './types';
-import { Token, money } from './ui';
+import { Token, money, usesManualReserve } from './ui';
 
 const descriptions: Record<string,string> = {
   simple: 'Покупает свободные объекты и участвует в торгах с учётом резерва.',
   build: 'Строит дома в собранных районах и предлагает выкупить недостающие участки.',
   trading: 'Предлагает сделки, чтобы собрать район, и отвечает на предложения соперников.',
   smart: 'Сам рассчитывает резерв, строит дома и делает встречные предложения.',
+  experienced: 'Собирает районы, блокирует соперников и оценивает доходность строительства.',
+  math: 'Считает вероятности попадания, ожидаемую ренту и ценность покупок, торгов и стройки.',
   random: 'Выбирает случайное действие без учёта резерва.',
   llm: 'Через OpenRouter планирует покупки, торги, сделки, стройку и залоги. Каждые 10 раундов пересматривает резерв. Без ключа играет локально.',
 };
@@ -15,7 +17,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
   const [count,setCount] = useState(1);
   const [bots,setBots] = useState(() => Array<string>(3).fill(Object.keys(catalog.bots)[0]));
   const selectedBots = bots.slice(0, count);
-  const showReserve = selectedBots.some(code => !['llm', 'smart', 'random'].includes(code));
+  const showReserve = selectedBots.some(usesManualReserve);
   function start(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);

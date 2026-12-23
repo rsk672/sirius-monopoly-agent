@@ -254,12 +254,16 @@ class Game:
     def developable(self, player):
         if self.phase != "roll":
             return []
+        return [i for i in self.build_sites(player) if player.cash >= BOARD[i].build]
+
+    def build_sites(self, player):
+        """Где правила застройки и запас банка позволяют строить, без учёта фазы и денег."""
         stock = self.stock()
         result = []
         for i, tile in enumerate(BOARD):
             if (tile.kind == "lot" and self._group_complete(player.id, tile.group)
                     and not any(self.mortgaged[j] for j in GROUPS[tile.group])
-                    and self.levels[i] < 5 and player.cash >= tile.build):
+                    and self.levels[i] < 5):
                 levels = [self.levels[j] for j in GROUPS[tile.group]]
                 if self.levels[i] == min(levels) and stock["hotels" if self.levels[i] == 4 else "houses"]:
                     result.append(i)

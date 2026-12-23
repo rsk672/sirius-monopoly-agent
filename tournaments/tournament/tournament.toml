@@ -6,8 +6,8 @@ log_round_events = false
 verbose_log = false
 workers = 8
 bots = [
-    { name = "A1",   class = "experienced", config = { reserve = 0 } },
-    { name = "A2", class = "experienced", config = { reserve = 150 } },
-    { name = "A3", class = "experienced", config = { reserve = 300 } },
+    { name = "E1",   class = "experienced", config = { reserve = 0 } },
+    { name = "E2", class = "experienced", config = { reserve = 150 } },
+    { name = "E3", class = "experienced", config = { reserve = 300 } },
     { name = "M", class = "math", config = {  } },
 ]

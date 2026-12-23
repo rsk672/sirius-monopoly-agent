@@ -144,7 +144,11 @@ export default function TurnPanel({catalog,game,busy,onAction,onModal}: TablePro
   }
   const labels: Partial<Record<Action['type'],string>>={roll:'Бросить кубики',
     buy:'Купить за '+money(catalog.board[p.pos].price),auction:'На аукцион',accept:'Принять',reject:'Отказаться',counter:'Встречная цена'};
-  if(phase==='end') return <div className="decision"><h2>Партия завершена</h2><p>Первое место · {game.winner_ids.map(i=>game.players[i].name).join(', ')} · {money(view.worth[game.winner_ids[0]])}</p></div>;
+  if (phase === 'end') return <div className="decision" role="status">
+    <h2>Партия завершена</h2>
+    <p>Раунд {game.round} · {game.end_type === 'survival' ? 'Остался один игрок' : 'Итог по капиталу'}</p>
+    <p>{game.winner_ids.length > 1 ? 'Ничья' : 'Первое место'} · {game.winner_ids.map(i=>game.players[i].name).join(', ')} · {money(view.worth[game.winner_ids[0]])}</p>
+  </div>;
   const title={roll:human?'Ваш ход':p.name,buy:human?'Купить объект?':'Покупка',auction:'Аукцион',reply:trade ? tradeDirection(game) : 'Сделка'}[phase];
   let info=p.jail?'Тюрьма · попытка '+(4-p.jail)+' из 3':game.doubles?'Дубль · ещё один бросок':'';
   if(phase==='buy') info=catalog.board[p.pos].name+' · После покупки '+money(p.cash-catalog.board[p.pos].price);

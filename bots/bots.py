@@ -27,7 +27,7 @@ register_bot("random", "Случайный бот", RandomBot)
 register_bot("experienced", "Опытный бот", ExperiencedBot)
 register_bot("math", "Математический бот", MathBot)
 register_bot("hunter", "Охотник", HunterBot)
-register_bot("llm", "LLM (каркас)", LLMBot)
+register_bot("llm", "ИИ-агент (LLM)", LLMBot)
 
 
 @dataclass
@@ -47,6 +47,13 @@ class BotConfig:
             params.pop("reserve", None)
         strategy = BOTS[self.code]["bot_class"](**params)
         return Bot(seat, self.name, seed, strategy)
+
+
+def prepare_bots(game):
+    """Инициализация ИИ-агента без запроса к модели до первого броска."""
+    for player in game.players:
+        if isinstance(player, Bot) and isinstance(player.strategy, LLMBot):
+            player.strategy.start_game(game, player)
 
 
 def bot_step(game):

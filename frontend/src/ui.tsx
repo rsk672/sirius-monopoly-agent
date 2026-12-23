@@ -4,6 +4,10 @@ import type { Modal } from './types';
 const formatter = new Intl.NumberFormat('ru-RU');
 export const money = (n: number) => formatter.format(n) + '\u00a0$';
 
+export function usesManualReserve(code: string) {
+  return !['llm', 'smart', 'math', 'random'].includes(code);
+}
+
 export function Token({ id }: {id:number}) {
   return <span className={'token tone-' + id} aria-hidden="true">{id + 1}</span>;
 }

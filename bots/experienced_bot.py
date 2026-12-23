@@ -14,10 +14,12 @@
 """
 from engine import BOARD, GROUPS, STATIONS, UTILITIES
 
+DEFAULT_RESERVE = 300
+
 
 class ExperiencedBot:
     COUNTER_PREMIUM = 1.3       # Наценка продавца за завершение нашей монополии.
-    MONOPOLY_REPLY_PREMIUM = 1.4
+    MONOPOLY_REPLY_PREMIUM = 1.3
     TRADE_SURPLUS = 60          # Запас наличных сверх резерва для обычных сделок.
 
     # Ожидаемая частота попадания на клетки района (по мат. модели доски).
@@ -30,17 +32,19 @@ class ExperiencedBot:
 
     # Дорогий одиночный участок без нашей доли в районе не стоит перебивать
     # по любой цене: он связывает наличные, нужные для монополий.
-    SINGLETON_BUY_LIMIT = 240
+    SINGLETON_BUY_LIMIT = 400
     SINGLETON_TRAFFIC_MIN = 0.07
     SINGLETON_AUCTION_MULT = 0.8
-    OPTIONAL_TRADES = False
+    OPTIONAL_TRADES = True
     BUYOUT_TWO_LOT = False
-    USE_JAIL_EXIT = True
+    USE_JAIL_EXIT = False
 
     def __init__(self, reserve=None):
-        if reserve is not None and (type(reserve) is not int or reserve < 0):
+        if reserve is None:
+            reserve = DEFAULT_RESERVE
+        if type(reserve) is not int or reserve < 0:
             raise ValueError("Резерв должен быть целым числом от нуля.")
-        self.base_reserve = reserve or 0
+        self.base_reserve = reserve
         self._offered = set()
         self._optional_offers = 0
 

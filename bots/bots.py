@@ -11,6 +11,7 @@ from bots.experienced_bot import ExperiencedBot
 from bots.hunter_bot import HunterBot
 from bots.math_bot import MathBot
 from bots.llm.llm_bot import LLMBot
+from bots.rl_bot_1 import RLBot1
 
 BOTS = {}
 
@@ -28,6 +29,7 @@ register_bot("experienced", "Опытный бот", ExperiencedBot)
 register_bot("math", "Математический бот", MathBot)
 register_bot("hunter", "Охотник", HunterBot)
 register_bot("llm", "ИИ-агент (LLM)", LLMBot)
+register_bot("rl", "RL-бот", RLBot1)
 
 
 @dataclass

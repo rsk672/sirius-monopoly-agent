@@ -16,13 +16,15 @@
 """
 from engine import BOARD, GROUPS
 
+DEFAULT_RESERVE = 0
+
 
 class HunterBot:
     HUNT_ROUND = 20
     REPICK_ROUNDS = 10
     RICH_RATIO = 1.5
 
-    def __init__(self, reserve=0):
+    def __init__(self, reserve=DEFAULT_RESERVE):
         if type(reserve) is not int or reserve < 0:
             raise ValueError("?????? ?????? ???? ????? ?????? ?? ????.")
         self.reserve = reserve

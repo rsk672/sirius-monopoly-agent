@@ -186,6 +186,30 @@ class ContractTests(unittest.TestCase):
         log = run("get_trade_history", {"player": 1}, snapshot(g), menu(g), g.trade_history)
         self.assertEqual([x["type"] for x in log], ["offer", "reject"])
 
+    def rejected_offer(self, price, max_requests):
+        g = self.game(max_requests=max_requests)
+        g.owners[3] = 0
+        g.owners[1] = 1
+        self.choice("offer", price=price)
+        self.assertEqual(bot_step(g), {"type": "offer", "lot": 1, "price": price})
+        self.assertTrue(g.apply({"type": "reject"}))
+        return g
+
+    def test_fallback_skips_rejected_price_after_timeout(self):
+        g = self.rejected_offer(price=60, max_requests=2)
+        self.http.side_effect = httpx.ReadTimeout("timeout")
+        self.assertEqual(bot_step(g)["type"], "roll")
+        self.assertEqual((self.s.failed_requests, self.s.fallback_count), (1, 1))
+
+    def test_fallback_skips_lower_price_after_budget_runs_out(self):
+        g = self.rejected_offer(price=80, max_requests=1)
+        self.assertEqual(bot_step(g)["type"], "roll")
+        self.assertEqual((self.s.budget_exhaustions, self.http.call_count), (1, 1))
+
+    def test_fallback_can_raise_a_rejected_offer(self):
+        g = self.rejected_offer(price=59, max_requests=1)
+        self.assertEqual(bot_step(g), {"type": "offer", "lot": 1, "price": 60})
+
     def test_no_budget_no_network(self):
         g = self.game(max_requests=0)
         g.phase = "buy"

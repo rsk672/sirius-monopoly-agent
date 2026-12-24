@@ -12,6 +12,7 @@ import tomllib
 
 from analytics import ActionMetrics, GameAnalytics, ratio
 from bots.bots import BotConfig, bot_step, prepare_bots
+from charts import build_charts
 from csv_writer import write_csv
 from engine import Game, UINT32
 from game_stats import announce_end, llm_stats, outcome
@@ -34,6 +35,7 @@ class BotStats:
     bankruptcy_reason: str | None
     # Новые метрики действий. Старые поля выше не меняются.
     turns_played: int = 0
+    jail_turns: int = 0
     buy_opportunities: int = 0
     buys: int = 0
     auctions_with_bid: int = 0
@@ -187,7 +189,7 @@ def standings(games):
         for bot in game.bots:
             row = totals.setdefault(bot.name, dict(
                 name=bot.name, games=0, wins=0, draws=0, bankruptcies=0, places=0,
-                turns_played=0, buy_opportunities=0, buys=0,
+                turns_played=0, jail_turns=0, buy_opportunities=0, buys=0,
                 auctions_with_bid=0, auctions_won=0,
                 trade_attempts=0, trade_successes=0, build_actions=0,
                 rent_received=0, rent_paid=0, price_ratio_sum=0.0, price_ratio_count=0,
@@ -197,7 +199,7 @@ def standings(games):
             row["draws"] += bot.outcome == "draw"
             row["bankruptcies"] += bot.outcome == "bankrupt"
             row["places"] += bot.place
-            for field in ("turns_played", "buy_opportunities", "buys", "auctions_with_bid",
+            for field in ("turns_played", "jail_turns", "buy_opportunities", "buys", "auctions_with_bid",
                           "auctions_won", "trade_attempts", "trade_successes", "build_actions",
                           "rent_received", "rent_paid", "price_ratio_sum", "price_ratio_count",
                           "auctions_total"):
@@ -227,6 +229,8 @@ def standings(games):
                                     row["turns_played"]),
             # Только лоты с аукционов и сделок; покупки с клетки идут по номиналу.
             avg_price_ratio=ratio(row["price_ratio_sum"], row["price_ratio_count"]),
+            jail_turns=row["jail_turns"],
+            jail_turn_rate=ratio(row["jail_turns"], row["turns_played"]),
             **{key: value for key, value in row.items() if key.startswith("llm_")},
         ))
     return sorted(rows, key=lambda row: (-row["win_rate"], row["avg_place"]))
@@ -258,7 +262,8 @@ PLAYER_COLUMNS = ["game_id", "seed", "rounds", "end_type"] + [f.name for f in fi
 GAME_COLUMNS = ["game_id", "seed", "rounds", "end_type"]
 STANDINGS_COLUMNS = ["name", "games", "wins", "draws", "bankruptcies", "win_rate", "avg_place",
                      "buy_rate", "auction_success_rate", "trade_success_rate", "builds_per_turn",
-                     "net_rent_per_turn", "avg_price_ratio", *("llm_" + key for key in LLM_COUNTERS)]
+                     "net_rent_per_turn", "avg_price_ratio", "jail_turns", "jail_turn_rate",
+                     *("llm_" + key for key in LLM_COUNTERS)]
 SAVE_EVERY = 10
 SAVE_INTERVAL = 5.0
 
@@ -296,6 +301,7 @@ def load_games(out_dir):
                 action_count=int(row["action_count"]),
                 bankruptcy_reason=row["bankruptcy_reason"] or None,
                 turns_played=int(row.get("turns_played") or 0),
+                jail_turns=int(row.get("jail_turns") or 0),
                 buy_opportunities=int(row.get("buy_opportunities") or 0),
                 buys=int(row.get("buys") or 0),
                 auctions_with_bid=int(row.get("auctions_with_bid") or 0),
@@ -366,6 +372,18 @@ def play_tournament(config, out_dir, resume=False, extra_csv=None, target=None):
     return games
 
 
+def save_charts(games, out_dir):
+    """Строит диаграммы турнира; без matplotlib турнир всё равно завершён."""
+    try:
+        files = build_charts(games, out_dir)
+    except ImportError:
+        print("Диаграммы не построены: установите matplotlib (pip install matplotlib).",
+              file=sys.stderr)
+        return False
+    print(f"Диаграммы сохранены ({len(files)} файлов): {Path(out_dir).resolve()}")
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description="Сыграть турнир ботов.")
     parser.add_argument("file", nargs="?", default="tournament.toml",
@@ -373,15 +391,30 @@ def main():
     parser.add_argument("--csv", help="Дополнительно сохранить статистику игроков в этот CSV")
     parser.add_argument("--workers", type=int, help="Число процессов для партий (по умолчанию из TOML)")
     parser.add_argument("--resume", action="store_true", help="Продолжить партии из CSV в папке")
+    parser.add_argument("--no-charts", action="store_true",
+                        help="Не строить диаграммы после турнира")
+    parser.add_argument("--charts-only", action="store_true",
+                        help="Только построить диаграммы по сохранённым CSV, без запуска партий")
     args = parser.parse_args()
     config_path, out_dir = resolve_paths(args.file)
+    if args.charts_only:
+        games = load_games(out_dir)
+        if not games:
+            parser.error(f"В папке {out_dir} нет сохранённых партий для диаграмм.")
+        if not save_charts(games, out_dir):
+            raise SystemExit(1)
+        return
     with open(config_path, "rb") as file:
         config = tomllib.load(file)["config"]
     if args.workers is not None:
         config["workers"] = args.workers
 
-    games = play_tournament(config, out_dir, resume=args.resume, extra_csv=args.csv,
-                            target=args.file)
+    try:
+        games = play_tournament(config, out_dir, resume=args.resume, extra_csv=args.csv,
+                                target=args.file)
+    except KeyboardInterrupt:
+        # play_tournament уже сохранил партии и подсказал команду для --resume.
+        raise SystemExit(130) from None
     if config.get("verbose_log"):
         for game in games:
             print(game)
@@ -396,6 +429,8 @@ def main():
              format_num(row["avg_price_ratio"]),
              *(row.get("llm_" + key, "—") for key in LLM_COUNTERS)] for row in standings(games)]
     print(format_table(headers, rows, tab=10))
+    if not args.no_charts and config.get("charts", True):
+        save_charts(games, out_dir)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ class LLMStatsTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {'OPENROUTER_API_KEY':'test-key','OPENROUTER_MAX_REQUESTS':'100'},clear=True))
         self.enterContext(patch('bots.llm.agent.ENV_FILE',Path(self.enterContext(TemporaryDirectory()))/'.env'))
+        os.environ["LLM_LOG_DIR"] = self.enterContext(TemporaryDirectory())
         self.http=self.enterContext(patch.object(httpx.HTTPTransport,'handle_request'))
         self.stdout=self.enterContext(redirect_stdout(io.StringIO()))
 
@@ -36,7 +37,7 @@ class LLMStatsTests(unittest.TestCase):
         self.assertNotIn('llm',initial['players'][0]);self.http.assert_not_called()
         self.assertEqual(initial['players'][1]['llm']['requests'],0)
         g.active,g.phase=1,'buy';g.actor.pos=11;g.actor.cash=240
-        self.http.return_value=response({'content':'{"id":0}'})
+        self.http.return_value=response({'content':'{"action":"buy"}'})
         state=handle_api('/api/advance',{'game_id':initial['game_id'],'version':0})
         stats=state['players'][1]['llm']
         self.assertEqual((stats['requests'],stats['errors'],stats['model_decisions']),(1,0,1))
@@ -44,12 +45,13 @@ class LLMStatsTests(unittest.TestCase):
 
     def test_tools_requests_fallback_and_local_statistics(self):
         initial,g=self.new(bot_params={'use_tools':True})
-        g.active,g.phase=1,'buy';g.actor.pos=11;g.actor.cash=240
-        self.http.side_effect=[response({'role':'assistant','content':None,'tool_calls':[{'id':'board','type':'function','function':{'name':'get_board_state','arguments':'{}'}}]},'tool_calls'),httpx.Response(400,json={'error':{'message':'provider error','code':400}})]
+        g.active,g.phase=0,'auction'
+        g.auction=dict(lot=11,bid=100,leader=0,next=1,dropped=[False,False])
+        self.http.side_effect=[response({'role':'assistant','content':None,'tool_calls':[{'id':'board','type':'function','function':{'name':'evaluate_purchase','arguments':json.dumps({'price':BOARD[11].price})}}]},'tool_calls'),httpx.Response(400,json={'error':{'message':'provider error','code':400}})]
         state=handle_api('/api/advance',{'game_id':initial['game_id'],'version':0})
         stats=state['players'][1]['llm'];self.assertEqual((stats['requests'],stats['errors'],stats['tool_calls'],stats['fallback_count']),(2,1,1,1))
         self.assertEqual(stats['model_decisions'],0);self.assertEqual(self.http.call_count,2)
-        self.assertEqual(g.owners[11],1)
+        self.assertEqual(g.actor.id,0)
 
     def test_last_bot_action_announced_once_with_bankruptcy_shortfall(self):
         with self.assertLogs('monopoly.llm','INFO') as logs:

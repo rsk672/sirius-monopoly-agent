@@ -8,4 +8,6 @@ frontend/node_modules/
 /web/
 .vscode/
 tournaments/
+/logs/llm/
+**/decisions.jsonl
 .venv/

@@ -83,15 +83,21 @@ def groq_structured(settings):
     )
 
 
+def supports_schema(settings):
+    return groq_structured(settings) or settings["OPENROUTER_MODEL"] == "mistralai/mistral-5-nano"
+
+
 def chat(client, messages, settings, tools, report, *, response_schema=None, plain=False):
     model = settings["OPENROUTER_MODEL"]
     provider = settings["OPENROUTER_PROVIDER"]
-    groq_oss = provider.lower() == "groq" and model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
+    groq_oss = groq_structured(settings)
     reasoning = groq_oss or settings["OPENROUTER_REASONING"].lower() in ("1", "true", "yes")
     raw = settings["OPENROUTER_MAX_TOKENS"]
     if raw and (not raw.isdecimal() or len(raw) > 6 or int(raw) == 0):
         raise ModelError("OPENROUTER_MAX_TOKENS должен быть целым числом от 1 до 999999.")
-    max_tokens = int(raw) if raw else (2048 if reasoning else 128)
+    # У Nano рассуждения могут занять весь короткий ответ даже без параметра reasoning.
+    needs_room = reasoning or model == "mistralai/mistral-5-nano"
+    max_tokens = int(raw) if raw else (2048 if needs_room else 128)
 
     # Дополнительные параметры маршрутизации и рассуждений OpenRouter.
     extra = {}
@@ -101,7 +107,7 @@ def chat(client, messages, settings, tools, report, *, response_schema=None, pla
         extra["reasoning"] = {"effort": "low", "exclude": True}
 
     options = {}
-    if not tools and not plain and groq_oss and response_schema is not None:
+    if not tools and not plain and supports_schema(settings) and response_schema is not None:
         options["response_format"] = {
             "type": "json_schema",
             "json_schema": {"name": "game_decision", "strict": True, "schema": response_schema},
@@ -157,7 +163,11 @@ def chat(client, messages, settings, tools, report, *, response_schema=None, pla
 def _record_usage(usage, report):
     if not hasattr(usage, "total_tokens"):
         return
-    internal = getattr(usage.completion_tokens_details, "reasoning_tokens", None)
+    for field in ("prompt_tokens", "completion_tokens", "cost"):
+        value = getattr(usage, field, None)
+        if isinstance(value, (int, float)):
+            report[field] = report.get(field, 0) + value
+    internal = getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None)
     if type(internal) is int:
         report["reasoning_tokens"] = report.get("reasoning_tokens", 0) + internal
     if type(usage.total_tokens) is int:
@@ -178,8 +188,12 @@ def _message(choice, max_tokens, report):
     if finish == "length":
         # На границе лимита проверяем даже короткий ответ, если команда успела прийти.
         report["token_limit"] = max_tokens
-        if not message or getattr(message, "tool_calls", None):
-            raise ModelError("Не получена полная команда.")
+        if getattr(message, "tool_calls", None) or not getattr(message, "content", None):
+            # Если остался запрос в бюджете решения, agent.decide запросит только команду.
+            raise ModelError(
+                f"Модель исчерпала OPENROUTER_MAX_TOKENS={max_tokens} до выдачи команды.",
+                category="answer",
+            )
     if not hasattr(message, "model_dump"):
         raise ModelError("Нет объекта choices[0].message в ответе OpenRouter.")
     if message.refusal:

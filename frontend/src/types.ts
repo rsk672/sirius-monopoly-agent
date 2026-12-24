@@ -13,6 +13,9 @@ export type Tile = {
 };
 
 export type Catalog = {
+  live_enabled: boolean;
+  trade_models: Record<string, string>;
+  instruction_limit: number;
   AREAS: Record<number, [string, string]>;
   board: Tile[];
   board_size: number;
@@ -33,7 +36,23 @@ export type LLMStats = {
   result: string | null;
 };
 
+type PlanReview = {
+  round: number;
+  trigger: string;
+  adopted: boolean;
+  reason: string;
+  changes: string[];
+  skipped?: { invalid: number; excess: number };
+};
+export type Planner = {
+  model: string;
+  instruction?: string;
+  pending: boolean;
+  calls:number; spent:number; max_reviews:number; paused:string; history:PlanReview[];
+};
+
 export type Player = {
+  planner?: Planner;
   id: number;
   name: string;
   kind: 'human' | 'bot';
@@ -95,7 +114,7 @@ export type Game = SessionRef & {
 
 // Тело каждого POST-запроса. Все три возвращают новый снимок Game.
 export type Requests = {
-  new: { seed: number; bot_params: { reserve?: number } } & (
+  new: { seed: number; bot_params: { reserve?: number }; negotiator?: { model:string; instruction:string } } & (
     { bot: string; opponents: number } | { bots: string[] }
   );
   action: SessionRef & { action: Action };
@@ -103,6 +122,7 @@ export type Requests = {
 };
 
 export type BotConfig = {
+  model?: string;
   reserve?: number;
   use_tools?: boolean;
   reconsider_auctions?: boolean;

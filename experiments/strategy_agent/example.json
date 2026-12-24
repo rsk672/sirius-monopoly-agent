@@ -1,0 +1,30 @@
+{
+  "ask": {
+    "P3": {
+      "station": [500, 700],
+      "single": [200, 300],
+      "finish": [500, 700]
+    }
+  },
+  "source": {
+    "P1": {
+      "rail": 150,
+      "open": 105,
+      "pair": 105,
+      "finish": 150,
+      "power": 100,
+      "break": 100,
+      "chain": 100
+    },
+    "P2": {
+      "rail": 150,
+      "open": 105,
+      "power": 105
+    }
+  },
+  "follow": 0,
+  "early": 1,
+  "rank": 0,
+  "pace": 3,
+  "max_sales": 28
+}

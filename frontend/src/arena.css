@@ -47,6 +47,12 @@
 .dice i{background:#212640;border-radius:50%}
 aside{display:grid;gap:15px;min-width:0}
 .panel{padding:clamp(14px,1.45vw,22px);border-radius:20px}
+.plan-history{display:grid;gap:10px;font-size:14px;overflow-wrap:anywhere}
+.plan-history details{border-top:1px solid var(--line);padding-top:10px}
+.plan-history summary{cursor:pointer;font-weight:700}
+.plan-history details[open]>*+*{display:block;margin-top:8px}
+.plan-history small{opacity:.83;font-weight:500;line-height:1.45}
+.plan-history ul{margin:0;padding-left:17px}
 .row{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 .row h3{font-size:20px}
 .seatline{padding:11px 9px;margin:9px 0;gap:10px;border:1px solid transparent}
@@ -87,6 +93,14 @@ aside{display:grid;gap:15px;min-width:0}
 }
 
 .cards .seat-card { min-width: 0; }
+.deal-settings{display:grid;grid-template-columns: minmax(210px,1fr) 2fr;gap:24px;margin:16px 0;padding:20px;background:var(--paper);border:1px solid var(--line);border-radius:16px}
+.deal-settings p{font-size:13px;margin:10px 0 0;opacity:.82}
+.deal-settings>div{min-width:0}
+.deal-settings textarea{display:block;width:100%;margin:7px 0 10px;padding:12px;resize:vertical;font:inherit;color:inherit;background:color-mix(in srgb,currentColor 5%,var(--paper));border:1px solid color-mix(in srgb,currentColor 20%,var(--paper));border-radius:10px}
+.deal-settings textarea::placeholder{color:inherit;opacity:.65}
+.style-choices{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.style-choices button{color:inherit;font-size:13px;padding:6px 10px}
+@media(max-width:680px){.deal-settings{grid-template-columns:1fr;gap:12px;padding:14px}}
 .seat-card .pick { max-width: 100%; }
 @media (min-width: 980px) {
   .cards:has(.seat-card:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }

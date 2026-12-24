@@ -3,6 +3,11 @@ import type { Catalog, Requests } from './types';
 import { Token, money, usesManualReserve } from './ui';
 
 const descriptions: Record<string,string> = {
+  strategy_agent: 'Стратег меняет цены для каждого соперника по ходу партии. До пяти платных запросов к модели за игру.',
+  strategy_sonnet: 'Использует торговый план Sonnet, отобранный в симуляциях. Играет локально без ключа API.',
+  strategy_auto: 'Те же правила игры. Цены и условия сделок подобраны автоматическим поиском без языковой модели.',
+  scout: 'Базовая стратегия. Покупает участки и строит дома без изученного плана перепродаж.',
+  arena: 'Оценивает изменение ценности районов с помощью обученной модели. Играет локально.',
   simple: 'Покупает свободные объекты и участвует в торгах с учётом резерва.',
   build: 'Строит дома в собранных районах и предлагает выкупить недостающие участки.',
   trading: 'Предлагает сделки, чтобы собрать район, и отвечает на предложения соперников.',
@@ -13,11 +18,56 @@ const descriptions: Record<string,string> = {
   llm: 'Через OpenRouter планирует покупки, торги, сделки, стройку и залоги. Каждые 10 раундов пересматривает резерв. Без ключа играет локально.',
 };
 
+const examples = {
+  'Беречь деньги': 'Береги деньги. Покупай станции только по выгодной цене, не ввязывайся в дорогие торги. Одиночные участки оставляй себе.',
+  'Собрать сеть': 'Мне важнее быстро собрать сеть, чем сэкономить. Сразу предлагай щедрую цену за станции, чтобы продавец согласился с первого раза. Одиночные участки оставляй себе.',
+};
+
+function DealSettings({ catalog }: {catalog:Catalog}) {
+  const [instruction, setInstruction] = useState('');
+  return (
+    <section className="deal-settings" aria-label="Настройки переговорщика">
+      <div>
+        <label>Модель переговорщика
+          <select name="trade-model" defaultValue="gemma">
+            {Object.entries(catalog.trade_models).map(([id,name]) =>
+              <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>
+        <p>Без инструкции бот начнёт с номинала за станцию и 150% за продажу одиночного участка.</p>
+      </div>
+      <div>
+        <div className="row">
+          <label htmlFor="trade-style">Инструкция для агента</label>
+          <small>{instruction.length} / {catalog.instruction_limit}</small>
+        </div>
+        <textarea id="trade-style" name="trade-style" rows={3} maxLength={catalog.instruction_limit}
+          value={instruction} onChange={event => setInstruction(event.target.value)}
+          placeholder="Например, не продавай одиночные участки и копи на станции." />
+        <div className="style-choices">
+          {Object.entries(examples).map(([name,text]) =>
+            <button type="button" className="light" key={name}
+              onClick={() => setInstruction(text)}>{name}</button>)}
+          {instruction && <button type="button" onClick={() => setInstruction('')}>Очистить</button>}
+        </div>
+        <p>Настройки общие для всех Стратегов-переговорщиков за столом. Инструкция отправляется в OpenRouter.</p>
+      </div>
+    </section>
+  );
+}
+
 export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy:boolean; onStart:(options:Requests['new'])=>void}) {
   const [count,setCount] = useState(1);
-  const [bots,setBots] = useState(() => Array<string>(3).fill(Object.keys(catalog.bots)[0]));
+  const [bots,setBots] = useState(() => {
+    const seats = Array<string>(3).fill(Object.keys(catalog.bots)[0]);
+    const requested = new URLSearchParams(location.search).get('bot');
+    if (requested === 'strategy_deals') seats[0] = 'strategy_agent';
+    else if (requested && Object.hasOwn(catalog.bots, requested)) seats[0] = requested;
+    return seats;
+  });
   const selectedBots = bots.slice(0, count);
   const showReserve = selectedBots.some(usesManualReserve);
+  const showNegotiator = selectedBots.includes('strategy_agent') && catalog.live_enabled;
   function start(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -26,6 +76,9 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
       bots: selectedBots,
       seed: seed === '' ? (Date.now() >>> 0) : Number(seed),
       bot_params: showReserve ? { reserve: Number(form.get('reserve')) } : {},
+      negotiator: showNegotiator ? {
+        model: String(form.get('trade-model')), instruction: String(form.get('trade-style')).trim(),
+      } : undefined,
     });
   }
 
@@ -63,10 +116,13 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
                 <option key={id} value={id}>{name}</option>
               )}
             </select>
-            <p>{descriptions[code] ?? 'Выбранная стратегия будет управлять этим соперником.'}</p>
+            <p>{code === 'strategy_agent' && !catalog.live_enabled
+              ? 'Нет ключа OpenRouter. Стратег сыграет по стартовым ценам без адаптации.'
+              : descriptions[code] ?? 'Выбранная стратегия будет управлять этим соперником.'}</p>
           </article>
         )}
       </div>
+      {showNegotiator && <DealSettings catalog={catalog} />}
       <div className="launch">
         <div className="config">
           <label>Начальное число (seed)

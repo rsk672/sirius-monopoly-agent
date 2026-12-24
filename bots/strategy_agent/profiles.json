@@ -1,0 +1,212 @@
+{
+  "XEM": {
+    "base": {
+      "P1": {
+        "rail": [104, 150, 90],
+        "finish": 0,
+        "break": [180, 180, 80]
+      },
+      "P2": {
+        "rail": [150, 150, 90],
+        "finish": 0,
+        "break": [200, 200, 80]
+      }
+    },
+    "names": {
+      "E": "P2",
+      "M": "P1"
+    },
+    "hybrid": {
+      "ask": {
+        "P1": {
+          "their_pair": [150, 150]
+        }
+      },
+      "pace": 1,
+      "max_sales": 4
+    },
+    "numeric": {
+      "ask": {
+        "P1": {
+          "our_pair": [150, 150],
+          "single": [150, 150],
+          "their_pair": [150, 150]
+        }
+      }
+    }
+  },
+  "XEMB": {
+    "base": {
+      "P1": {
+        "rail": [150, 150, 90],
+        "finish": 0,
+        "break": [200, 200, 80]
+      },
+      "P2": {
+        "rail": [100, 150, 90],
+        "finish": [100, 150, 100],
+        "break": [150, 150, 80],
+        "chain": [100, 130, 85],
+        "pair": [100, 120, 65],
+        "open": [100, 100, 50]
+      },
+      "P3": {
+        "rail": [106, 150, 90],
+        "finish": 0,
+        "break": [180, 200, 80]
+      }
+    },
+    "names": {
+      "E": "P1",
+      "B": "P2",
+      "M": "P3"
+    },
+    "hybrid": {
+      "ask": {
+        "P3": {
+          "single": [150, 160],
+          "their_pair": [150, 150],
+          "our_pair": [150, 150]
+        }
+      },
+      "early": 0,
+      "rank": 0,
+      "pace": 1,
+      "max_sales": 4,
+      "cash": 900
+    },
+    "numeric": {}
+  },
+  "XAE": {
+    "base": {},
+    "names": {
+      "A": "P1",
+      "E": "P2"
+    },
+    "hybrid": {
+      "ask": {
+        "P1": {
+          "station": [420, 550],
+          "single": [240, 380]
+        }
+      },
+      "source": {
+        "P2": {
+          "rail": 150,
+          "break": 200,
+          "open": 120
+        }
+      },
+      "follow": 1,
+      "spread": 100,
+      "early": 0,
+      "rank": 0,
+      "pace": 3,
+      "max_sales": 28
+    },
+    "numeric": {
+      "ask": {
+        "P1": {
+          "single": [150, 385]
+        },
+        "P2": {
+          "their_pair": [400, 413],
+          "utility": [300, 477]
+        }
+      },
+      "early": 0,
+      "rank": 1,
+      "last": 20,
+      "pace": 3,
+      "follow": 1,
+      "spread": 0,
+      "source": {
+        "P1": {
+          "open": 100,
+          "chain": 100
+        },
+        "P2": {
+          "open": 150,
+          "chain": 100
+        }
+      }
+    }
+  },
+  "XAMB": {
+    "base": {
+      "*": {
+        "rail": [100, 150, 90],
+        "finish": [100, 150, 100],
+        "break": [100, 200, 80]
+      }
+    },
+    "names": {
+      "A": "P3",
+      "M": "P2",
+      "B": "P1"
+    },
+    "hybrid": {
+      "ask": {
+        "P3": {
+          "station": [500, 700],
+          "single": [200, 300],
+          "finish": [500, 700]
+        }
+      },
+      "source": {
+        "P1": {
+          "rail": 150,
+          "open": 105,
+          "pair": 105,
+          "finish": 150,
+          "power": 100,
+          "break": 100,
+          "chain": 100
+        },
+        "P2": {
+          "rail": 150,
+          "open": 105,
+          "power": 105
+        }
+      },
+      "follow": 0,
+      "early": 1,
+      "rank": 0,
+      "pace": 3,
+      "max_sales": 28
+    },
+    "numeric": {
+      "ask": {
+        "P2": {
+          "single": [154, 154]
+        },
+        "P3": {
+          "single": [200, 454]
+        },
+        "P1": {
+          "their_pair": [400, 418]
+        }
+      },
+      "early": 1,
+      "follow": 1,
+      "spread": 50,
+      "source": {
+        "P3": {
+          "open": 150,
+          "chain": 100
+        },
+        "P2": {
+          "open": 100,
+          "chain": 100
+        },
+        "P1": {
+          "open": 100,
+          "chain": 100
+        }
+      },
+      "rank": 0,
+      "last": 70,
+      "pace": 3
+    }
+  }
+}

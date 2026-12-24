@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 
 from bots.base import Bot
+from bots.arena.bot import ArenaBot
+from bots.strategy_agent import StrategyAgent, SonnetStrategy, AutoStrategy, ScoutStrategy
 from bots.simple_bot import SimpleBot
 from bots.trading_bot import TradingBot
 from bots.build_bot import BuildBot
@@ -29,6 +31,12 @@ register_bot("math", "Математический бот", MathBot)
 register_bot("hunter", "Охотник", HunterBot)
 register_bot("llm", "ИИ-агент (LLM)", LLMBot)
 
+register_bot("strategy_agent", "Стратег · переговорщик", StrategyAgent)
+register_bot("strategy_sonnet", "Стратег · Sonnet", SonnetStrategy)
+register_bot("strategy_auto", "Стратег · автоподбор", AutoStrategy)
+register_bot("scout", "Стратег · база", ScoutStrategy)
+register_bot("arena", "ArenaBot", ArenaBot)
+
 
 @dataclass
 class BotConfig:
@@ -42,11 +50,14 @@ class BotConfig:
         if not isinstance(self.params, dict):
             raise ValueError("Проверьте параметры бота.")
         params = self.params.copy()
-        if self.code == "llm":
+        if self.code in {"llm", "strategy_agent", "strategy_sonnet", "strategy_auto", "scout", "arena"}:
             # В смешанной партии форма присылает один резерв для всех соперников.
             params.pop("reserve", None)
         strategy = BOTS[self.code]["bot_class"](**params)
-        return Bot(seat, self.name, seed, strategy)
+        bot = Bot(seat, self.name, seed, strategy)
+        # Публичный тип участника остаётся прежним при переименовании в турнире.
+        bot.strategy_code = self.code
+        return bot
 
 
 def prepare_bots(game):

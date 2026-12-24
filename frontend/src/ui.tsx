@@ -5,7 +5,7 @@ const formatter = new Intl.NumberFormat('ru-RU');
 export const money = (n: number) => formatter.format(n) + '\u00a0$';
 
 export function usesManualReserve(code: string) {
-  return !['llm', 'smart', 'math', 'random'].includes(code);
+  return !['llm', 'smart', 'math', 'random', 'strategy_agent', 'strategy_sonnet', 'strategy_auto', 'scout', 'arena'].includes(code);
 }
 
 export function Token({ id }: {id:number}) {

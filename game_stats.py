@@ -4,6 +4,7 @@ from time import strftime
 
 from bots.llm.diagnostics import log
 from bots.llm.llm_bot import LLMBot
+from bots.strategy_agent import StrategyAgent
 
 
 def outcome(game, player):
@@ -34,6 +35,13 @@ def result_text(game, player):
 
 def llm_stats(game, player):
     strategy = getattr(player, "strategy", None)
+    if isinstance(strategy, StrategyAgent):
+        return dict(requests=strategy.client.calls, errors=strategy.errors,
+                    model_decisions=strategy.model_decisions,
+                    local_decisions=strategy.actions - strategy.model_decisions,
+                    tool_calls=0, fallback_count=strategy.errors,
+                    budget_exhaustions=strategy.budget_exhaustions,
+                    result=result_text(game, player))
     if not isinstance(strategy, LLMBot):
         return None
     return dict(requests=strategy.requests_used, errors=strategy.failed_requests,

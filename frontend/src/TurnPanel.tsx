@@ -103,6 +103,12 @@ function JailChoice({player, actions, busy, onAction}: Pick<TableProps,'busy'|'o
 
 export default function TurnPanel({catalog,game,busy,onAction,onModal}: TableProps) {
   const {phase,auction,trade,view}=game, p=game.players[view.actor], human=p.kind==='human';
+  if (busy && p.planner?.pending) {
+    return <section className="decision" role="status">
+      <h2>Стратег проверяет план</h2>
+      <p>{p.planner.model} оценивает позицию и последние сделки. Это займёт несколько секунд.</p>
+    </section>;
+  }
   if (phase==='debt' || (phase==='buy' && !view.actions.includes('buy'))) {
     const debt=phase==='debt' ? game.debts[0] : null;
     const tile=catalog.board[p.pos];

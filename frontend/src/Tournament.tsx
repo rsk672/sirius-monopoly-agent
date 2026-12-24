@@ -35,6 +35,8 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
         config.llm_redeem = form.has('llm_redeem' + i);
         const budget = form.get('max_requests' + i);
         if (budget !== null && budget !== '') config.max_requests = Number(budget);
+      } else if (codes[i] === 'strategy_agent') {
+        config.model = String(form.get('trade_model' + i) ?? 'gemma');
       } else if (usesManualReserve(codes[i])) {
         config.reserve = Number(form.get('reserve' + i));
       }
@@ -88,7 +90,18 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
                   {Object.entries(catalog.bots).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                 </select>
               </label>
-              {(!usesManualReserve(codes[i]) && codes[i] !== 'llm') && (
+              {codes[i] === 'strategy_agent' && <>
+                <label>Модель переговорщика
+                  <select name={'trade_model' + i} defaultValue="gemma" disabled={!catalog.live_enabled}>
+                    {Object.entries(catalog.trade_models).map(([id,name]) =>
+                      <option key={id} value={id}>{name}</option>)}
+                  </select>
+                </label>
+                <small>{catalog.live_enabled
+                  ? 'До ' + 4 * games + ' платных запросов к OpenRouter за турнир для этого игрока.'
+                  : 'Нет ключа OpenRouter. Цены не будут адаптироваться.'}</small>
+              </>}
+              {(!usesManualReserve(codes[i]) && codes[i] !== 'llm' && codes[i] !== 'strategy_agent') && (
                 <label>Резерв
                   <input value={codes[i] === 'random' ? 'Нет' : 'Авто'} disabled />
                 </label>

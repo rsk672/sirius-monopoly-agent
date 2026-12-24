@@ -13,6 +13,9 @@ from urllib.parse import urlsplit
 
 from bots.bots import BOTS, BotConfig, bot_step, prepare_bots
 from bots.llm.llm_bot import LLMBot
+from bots.strategy_agent import StrategyAgent
+from bots.strategy_agent.model import MODELS, key
+from bots.strategy_agent.negotiator import MAX_INSTRUCTION
 from game_stats import announce_end, llm_stats
 from logs import EndLog
 from tournament import run_tournament, standings
@@ -43,6 +46,9 @@ def catalog():
         "AREAS": AREAS, "board_size": BOARD_SIZE, "cap": ROUND_LIMIT, "initial": START_CASH,
         "trade_limit": TRADE_LIMIT,
         "bots": {code: bot["name"] for code, bot in BOTS.items()},
+        "trade_models": {code: label for code, (label, _) in MODELS.items()},
+        "instruction_limit": MAX_INSTRUCTION,
+        "live_enabled": bool(key()),
         "cards": {"chance": CHANCE_CARDS, "chest": CHEST_CARDS},
     }
 
@@ -78,6 +84,8 @@ def table(session):
         for player in game.players
     ]
     for player in game.players:
+        if isinstance(getattr(player, "strategy", None), StrategyAgent):
+            state["players"][player.id]["planner"] = player.strategy.summary(game)
         stats = llm_stats(game, player)
         if stats is not None:
             state["players"][player.id]["llm"] = stats
@@ -106,6 +114,9 @@ def new_session(body):
     if not isinstance(codes, list) or not 1 <= len(codes) <= 3:
         raise ValueError("Выберите от одного до трёх соперников.")
 
+    settings = body.get("negotiator")
+    if settings is not None and ("strategy_agent" not in codes or not isinstance(settings, dict)):
+        raise ValueError("Настройки переговоров доступны только для Стратега.")
     players = [Player(id=0, name="Вы")]
     for seat, code in enumerate(codes, start=1):
         if not isinstance(code, str) or code not in BOTS:
@@ -113,7 +124,10 @@ def new_session(body):
         name = BOTS[code]["name"]
         if codes.count(code) > 1:
             name += f" {codes[:seat].count(code)}"
-        bot = BotConfig(name, code, body.get("bot_params", {}))
+        params = body.get("bot_params", {})
+        if code == "strategy_agent" and settings is not None:
+            params = {"model": settings.get("model", "gemma"), "instruction": settings.get("instruction", "")}
+        bot = BotConfig(name, code, params)
         players.append(bot.create(seat, body["seed"]))
     game = Game(players, seed=body["seed"])
 

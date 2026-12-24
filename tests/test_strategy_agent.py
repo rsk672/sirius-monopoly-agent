@@ -31,11 +31,11 @@ class StrategyTests(unittest.TestCase):
 
     def test_registration_and_mixed_web_game(self):
         self.assertTrue(
-            {"strategy_agent", "strategy_auto", "scout", "arena"} <= catalog()["bots"].keys()
+            {"strategy_sonnet", "strategy_auto", "scout", "arena"} <= catalog()["bots"].keys()
         )
         session = new_session(
             {
-                "bots": ["strategy_agent", "arena", "build"],
+                "bots": ["strategy_sonnet", "arena", "build"],
                 "bot_params": {"reserve": 150},
                 "seed": 42,
             }
@@ -48,7 +48,7 @@ class StrategyTests(unittest.TestCase):
         self.assertNotIn("guest", PROFILES["XAMB"]["hybrid"]["ask"])
 
     def test_roles_do_not_depend_on_names(self):
-        g = table("strategy_agent", "build", "math", "arena")
+        g = table("strategy_sonnet", "build", "math", "arena")
         g.players[1].name = "Арена"
         g.players[2].name = "P3"
         agent = g.actor.strategy
@@ -56,7 +56,7 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(agent.player.handles, {1: "P1", 2: "P2", 3: "P3"})
 
     def test_plan_caps_price_and_does_not_repeat_rejected_offer(self):
-        g = table("strategy_agent", "build", "math", "arena")
+        g = table("strategy_sonnet", "build", "math", "arena")
         g.owners[1] = 0
         face = engine.BOARD[1].price
         g.players[3].cash = face * 2 + 1
@@ -67,7 +67,7 @@ class StrategyTests(unittest.TestCase):
         self.assertNotEqual(g.actor.choose_action(g)["type"], "sell")
 
     def test_no_sale_below_floor_or_from_completed_group(self):
-        g = table("strategy_agent", "build", "math", "arena")
+        g = table("strategy_sonnet", "build", "math", "arena")
         g.owners[1] = 0
         g.players[3].cash = engine.BOARD[1].price * 2 - 1
         self.assertNotEqual(g.actor.choose_action(g)["type"], "sell")

@@ -1,15 +1,16 @@
-"""Исполнение готовых торговых планов. Поиск планов вынесен в experiments/strategy_agent."""
+"""Адаптивный Стратег и стратегии с готовыми планами для сравнения."""
 
 import json
 from copy import deepcopy
 from pathlib import Path
 
 from .market import MarketBot
+from .negotiator import StrategyAgent
 from .scout import KINDS
 
 PROFILES = json.loads(Path(__file__).with_name("profiles.json").read_text(encoding="utf-8"))
 ROSTER = {"arena": "A", "math": "M", "experienced": "E", "build": "B"}
-PEERS = {"strategy_agent", "strategy_auto", "scout"}
+PEERS = {"strategy_sonnet", "strategy_auto", "scout"}
 
 
 def profile_for(known):
@@ -23,7 +24,7 @@ def profile_for(known):
     return "XEM"
 
 
-class StrategyAgent:
+class SonnetStrategy:
     mode = "hybrid"
 
     def __init__(self):
@@ -62,13 +63,13 @@ class StrategyAgent:
         return self.player.choose_action(game)
 
 
-class AutoStrategy(StrategyAgent):
+class AutoStrategy(SonnetStrategy):
     """Тот же исполнитель, план получен численным поиском."""
 
     mode = "numeric"
 
 
-class ScoutStrategy(StrategyAgent):
+class ScoutStrategy(SonnetStrategy):
     """Базовые покупки, без изученного плана перепродаж."""
 
     mode = "base_only"

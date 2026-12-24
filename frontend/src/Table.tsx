@@ -1,6 +1,7 @@
 import type { Catalog, TableProps, Tile } from './types';
 import Board from './Board';
 import TurnPanel from './TurnPanel';
+import PlanHistory from './PlanHistory';
 import { Token, money } from './ui';
 
 function AssetMark({catalog,tile,index}: {catalog:Catalog;tile:Tile;index:number}) {
@@ -74,7 +75,7 @@ export default function Table(props:TableProps) {
           <Token id={p.id}/>
           <span><b>{p.name}</b>
             <small>{p.llm?.result ?? (p.out?'Выбыл':(p.jail?'В тюрьме':catalog.board[p.pos].name)+' · '+game.owners.filter(id=>id===p.id).length+' влад.')}</small>
-            {p.llm && <><small className="llm-count">Запросов ИИ {p.llm.requests} · с ошибкой {p.llm.errors}</small>
+            {p.llm && !p.planner && <><small className="llm-count">Запросов ИИ {p.llm.requests} · с ошибкой {p.llm.errors}</small>
               <small>LLM {p.llm.model_decisions} · Python {p.llm.local_decisions} · tools {p.llm.tool_calls} · fallback {p.llm.fallback_count} · лимит {p.llm.budget_exhaustions}</small></>}
           </span>
           <strong>{money(p.cash)}</strong>
@@ -89,6 +90,7 @@ export default function Table(props:TableProps) {
         </div>
         <small className="key">Номер в квадрате — владелец, в круге — фишка</small>
       </section>
+      {game.players.map(p=>p.planner && <PlanHistory key={p.id} plan={p.planner} seat={p.id+1}/>)}
       <section className="panel row"><h3>Банк</h3><span>⌂ Домов {stock.houses}</span><span>▥ Отелей {stock.hotels}</span></section>
       <section className="panel feed">
         <div className="row"><h3>История ходов</h3><small>Seed {game.seed}</small></div>

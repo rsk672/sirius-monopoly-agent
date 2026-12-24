@@ -1,0 +1,12 @@
+# С ключом OpenRouter переговорщик может сделать до четырёх платных запросов за партию.
+[config]
+round_count = 2
+seed_start = 86600000
+log_round_events = false
+verbose_log = false
+workers = 1
+bots = [
+    { name = "Стратег", class = "strategy_agent", config = { model = "gemma", instruction = "" } },
+    { name = "Опытный", class = "experienced", config = {} },
+    { name = "Математик", class = "math", config = {} },
+]

@@ -16,7 +16,7 @@ from bots.strategy_agent import PROFILES
 from bots.strategy_agent.market import valid
 
 CODES = {
-    "X": "strategy_agent",
+    "X": "strategy_sonnet",
     "Y": "strategy_auto",
     "Z": "scout",
     "A": "arena",

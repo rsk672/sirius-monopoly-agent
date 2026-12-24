@@ -83,6 +83,8 @@ def valid(plan, aliases):
 
 
 class MarketBot(ScoutBot):
+    last_round = 100
+
     def __init__(self, rules, handles, aliases, plan):
         super().__init__(rules, handles, aliases)
         self.book = valid(plan, aliases)
@@ -107,7 +109,7 @@ class MarketBot(ScoutBot):
         d = self.book
         if (
             g.round < d.get("first", 1)
-            or g.round > d.get("last", 100)
+            or g.round > d.get("last", self.last_round)
             or p.cash > d.get("cash", 20000)
         ):
             return
@@ -123,7 +125,8 @@ class MarketBot(ScoutBot):
             if band is None:
                 continue
             low, high = band
-            amount = min(price * high // 100, other.cash)
+            target = (price * high + (99 if low == high else 0)) // 100
+            amount = min(target, other.cash)
             if amount * 100 < low * price or g.trade_blocked(p.id, i, amount, "sell", other.id):
                 continue
             yield amount, other.id, category

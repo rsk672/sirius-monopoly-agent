@@ -1,7 +1,7 @@
 """Исполнитель решений: технические шаги локальны, стратегию выбирает агент."""
 
-from time import monotonic
-from bots.llm import agent
+from time import monotonic, sleep
+from bots.llm import agent, planner
 from bots.llm.decision_log import DecisionLog
 from bots.llm.memory import Memory
 from bots.llm.diagnostics import ModelError, log, safe_text, provider_diagnostic
@@ -23,11 +23,26 @@ class LLMBot:
         *,
         max_requests=None,
         max_calls_per_decision=None,
-        memory_mode="plan",
+        memory_mode="strategy",
         style=None,
         reconsider_auctions=False,
+        compact_policy=None,
     ):
         self.settings = agent.settings()
+        if compact_policy is None:
+            compact_policy = self.settings.get("LLM_COMPACT_POLICY") or None
+        if compact_policy is not None:
+            from bots.llm.compact import STYLES
+            if not isinstance(compact_policy, str) or compact_policy not in STYLES:
+                raise ValueError("Неизвестный compact_policy. Варианты: " + ", ".join(STYLES))
+            self.settings["COMPACT_POLICY"] = compact_policy
+            self.settings["COMPACT_CUSTOM_STYLE"] = style is not None
+            if style is None:
+                style = STYLES[compact_policy]
+        retries = self.settings.get("LLM_DECISION_RETRIES", "0")
+        if retries not in ("0", "1", "2"):
+            raise ValueError("LLM_DECISION_RETRIES допускает 0, 1 или 2 повтора.")
+        self.decision_retries = int(retries)
         if style is None:
             style = self.settings.get("LLM_STYLE", "")
         if not isinstance(style, str) or len(style) > 400:
@@ -116,6 +131,18 @@ class LLMBot:
                         state["_samples"] = tuple(self.memory.samples.values())
                 if game.phase == "auction" and self._cap is not None:
                     state["previous_limit"] = report["previous_limit"] = self._cap
+                # Оставляем как минимум два запроса на команду, инструменты или исправление.
+                plan = None
+                if (not self.settings.get("COMPACT_POLICY") and self.memory.mode == "planner" and game.phase == "roll"
+                        and context["strategy"]["review"] and remaining >= 3
+                        and self.settings.get("OPENROUTER_API_KEY")):
+                    plan = planner.propose(state, options, self.settings, report)
+                    report["planning"] = plan
+                    remaining -= 1
+                    if plan:
+                        # Новая цель пока предварительная. Запомним только после допустимой команды.
+                        state["memory"] = {k: v for k, v in context.items() if k != "strategy"}
+                        state["memory"]["proposal"] = plan
                 result = agent.decide(
                     state,
                     options,
@@ -125,7 +152,16 @@ class LLMBot:
                     remaining,
                     report,
                 )
+                if plan:
+                    report.setdefault("note", {}).update(plan)
             except (ModelError, ValueError, TypeError, KeyError, RecursionError) as err:
+                report["retryable"] = (isinstance(err, ModelError)
+                                       and err.category in ("answer", "temporary"))
+                if (self.settings.get("COMPACT_POLICY") and isinstance(err, ModelError)
+                        and err.retry_after is not None):
+                    # Короткий Retry-After от OpenRouter. Лимиты партии и числа попыток сохраняются.
+                    report["retryable"] = True
+                    report["retry_after"] = err.retry_after
                 if report["requests"]:
                     self.failed_requests += 1
                 # Не выводим текст ответа или исходный HTTP-запрос.
@@ -163,12 +199,19 @@ class LLMBot:
             self.last_diagnostic = report
 
     def _ask(self, game, options):
-        decision = self._model(game, options)
-        if decision is None:
+        # Повтор той же позиции. До получения команды игра и цель не меняются.
+        for attempt in range(1, self.decision_retries + 2):
+            decision = self._model(game, options)
+            self.last_diagnostic["attempt"] = attempt
+            if decision is not None:
+                return decision
             self.decision_log.write(game, self.last_diagnostic, None)
-            reason = self.last_diagnostic.get("error") or self.last_diagnostic.get("skipped")
-            raise ValueError(f"Ход не сделан. {reason or 'Нет ответа модели.'}")
-        return decision
+            if (attempt > self.decision_retries or self.requests_used >= self.max_requests
+                    or not self.last_diagnostic.get("retryable")):
+                break
+            sleep(max(2 * attempt, self.last_diagnostic.get("retry_after", 0)))
+        reason = self.last_diagnostic.get("error") or self.last_diagnostic.get("skipped")
+        raise ValueError(f"Ход не сделан. {reason or 'Нет ответа модели.'}")
 
     def _bid(self, game):
         """Первое решение всегда у модели. Ставки исполняют только её поручение."""

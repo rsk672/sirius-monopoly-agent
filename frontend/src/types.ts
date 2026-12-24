@@ -94,14 +94,21 @@ export type Game = SessionRef & {
 
 // Тело каждого POST-запроса. Все три возвращают новый снимок Game.
 export type Requests = {
-  new: { seed: number; bot_params: { reserve?: number } } & (
+  new: { seed: number; bot_params: { reserve?: number }; llm_options?: (AgentOptions | null)[] } & (
     { bot: string; opponents: number } | { bots: string[] }
   );
   action: SessionRef & { action: Action };
   advance: SessionRef;
 };
 
-export type BotConfig = {
+export type MemoryMode = 'strategy' | 'planner' | 'plan' | 'adaptive' | 'history' | 'off';
+
+export type AgentOptions = {
+  memory_mode?: MemoryMode;
+  style?: string;
+};
+
+export type BotConfig = AgentOptions & {
   reserve?: number;
   use_tools?: boolean;
   reconsider_auctions?: boolean;

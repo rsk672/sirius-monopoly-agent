@@ -84,6 +84,8 @@ def groq_structured(settings):
 
 
 def supports_schema(settings):
+    if settings.get("COMPACT_POLICY"):
+        return True
     model = settings["OPENROUTER_MODEL"]
     if model == "google/gemma-4-26b-a4b-it" and settings["OPENROUTER_PROVIDER"].lower() == "darkbloom/int4":
         return True
@@ -130,7 +132,12 @@ def chat(client, messages, settings, tools, report, *, response_schema=None, pla
     if provider:
         extra["provider"] = {"only": [provider], "allow_fallbacks": False}
     effort = "off"
-    if reasoning:
+    if settings.get("COMPACT_POLICY") and model == "deepseek/deepseek-v4.1-flash-1214":
+        if provider == "primalabs/mxfp4":
+            # Не переходить на более дорогой тариф при изменении цены.
+            extra["provider"]["max_price"] = {"prompt": 0.034, "completion": 0.16}
+        extra["reasoning"] = {"effort": "none", "exclude": True}
+    elif reasoning:
         effort = settings.get("OPENROUTER_REASONING_EFFORT", "low").lower()
         if effort not in ("low", "medium", "high"):
             raise ModelError("OPENROUTER_REASONING_EFFORT допускает low, medium или high.")

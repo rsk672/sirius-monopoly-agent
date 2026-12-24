@@ -189,7 +189,7 @@ class MemoryTests(unittest.TestCase):
     @patch("bots.llm.openrouter.chat")
     def test_note_round_trip_without_an_extra_call(self, chat, client):
         g = table()
-        p = BotConfig("X", "llm", {"use_tools": False}).create(0, 42)
+        p = BotConfig("X", "llm", {"use_tools": False, "memory_mode": "plan"}).create(0, 42)
         g.players[0] = p
         bot = p.strategy
         bot.settings.update(OPENROUTER_API_KEY="test", OPENROUTER_MODEL="openai/gpt-oss-20b",

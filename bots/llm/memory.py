@@ -1,8 +1,10 @@
 """Наблюдения из открытой игры и короткие записи модели на одну партию."""
 
 from engine import BOARD, GROUPS
+from bots.llm.strategy import Strategy, TARGETS
 
-MODES = ("off", "history", "adaptive", "plan")
+MODES = ("off", "history", "adaptive", "plan", "strategy", "planner")
+ADAPTIVE_MODES = ("adaptive", "plan", "strategy", "planner")
 
 
 def opponent_cards(game):
@@ -53,6 +55,11 @@ def _text(value, secret):
 def clean_note(data, secret):
     """Читаем только короткие заметки. Ошибка в них не ломает сам ход."""
     note = {}
+    target = data.get("target")
+    if target == "keep":
+        note["target"] = target
+    elif isinstance(target, str) and target in TARGETS and _text(data.get("thesis"), secret):
+        note.update(target=target, thesis=data["thesis"].strip())
     for key in ("plan", "hypothesis"):
         value = data.get(key)
         if _text(value, secret):
@@ -75,6 +82,7 @@ class Memory:
         if mode not in MODES:
             raise ValueError(f"Режим памяти должен быть одним из {MODES}")
         self.mode = mode
+        self.strategy = Strategy() if mode in ("strategy", "planner") else None
         self.plan = None
         self.pending = None
         self.beliefs = {}
@@ -158,7 +166,7 @@ class Memory:
                 continue
             self.last_id = r["id"]
             # У одинаковых условий один голос. Сохраняем роль и состояние на момент ответа.
-            if self.mode in ("adaptive", "plan"):
+            if self.mode in ADAPTIVE_MODES:
                 self._track_refusal(game.actor.id, r)
                 key = tuple(r[k] for k in ("buyer", "seller", "role", "lot", "price", "last", "mortgaged"))
                 self.samples[key] = dict(r)
@@ -241,6 +249,8 @@ class Memory:
         if self.mode == "off":
             return {}
         info = {"mode": self.mode}
+        if self.strategy:
+            info["strategy"] = self.strategy.view(game)
         if self.recent:
             replies = {r["id"]: r for r in game.trade_replies}
             info["recent"] = []
@@ -280,8 +290,10 @@ class Memory:
 
     def remember(self, game, action, note):
         """План — намерение, которое модель пересматривает по фактическому полю."""
-        if self.mode not in ("adaptive", "plan"):
+        if self.mode not in ADAPTIVE_MODES:
             return
+        if self.strategy:
+            self.strategy.update(game, note)
         if self.mode == "plan" and "plan" in note:
             value = note["plan"]
             if value == "clear":

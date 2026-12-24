@@ -1,6 +1,7 @@
 """Снимок игры, ограничения действий и проверка решения модели."""
 
 from engine import BOARD, GROUPS, ROUND_LIMIT, TRADE_LIMIT
+from bots.llm.strategy import TARGET_BY_LOT
 
 
 def snapshot(game):
@@ -102,7 +103,7 @@ def public_view(s):
     view["special"] = {}
     for i, t in enumerate(BOARD):
         if t.kind in ("lot", "station", "utility"):
-            view["board"].append([i, t.kind, t.group, s["owners"][i], t.price, s["rent"][i],
+            view["board"].append([i, t.kind, TARGET_BY_LOT[i], s["owners"][i], t.price, s["rent"][i],
                                   s["levels"][i], int(s["mortgaged"][i]), t.build,
                                   t.rents, t.mortgage, t.interest])
         else:

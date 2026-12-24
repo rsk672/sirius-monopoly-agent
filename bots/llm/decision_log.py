@@ -38,12 +38,12 @@ class DecisionLog:
             "action": action,
         }
         # Только проверенные поля. Не копируем настройки, сообщения модели и заголовки API.
-        for key in ("requests", "requests_used", "repair_reason", "short_retry", "error", "skipped",
+        for key in ("requests", "requests_used", "attempt", "repair_reason", "short_retry", "error", "skipped",
                     "model", "provider", "style", "cost", "prompt_tokens", "completion_tokens", "ms",
                     "reasoning_tokens", "token_limit",
                     "model_action", "previous_offer_by_lot", "exceptions_lot_buyer_max",
                     "rejected_tool", "previous_limit",
-                    "memory", "note", "feedback", "explanation", "context", "calls", "issues"):
+                    "memory", "note", "planning", "feedback", "explanation", "context", "calls", "issues"):
             if key in report:
                 row[key] = report[key]
         if game.phase == "reply":

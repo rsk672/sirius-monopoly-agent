@@ -136,6 +136,8 @@ def api_error(error, status=200, retry=None):
     category = None
     if code == 400 or status == 400:
         hint, detail, category = _bad_request(error)
+    elif status in (200, 502, 503, 504) and code in (502, 503, 504):
+        category = "temporary"
     delay = 3 if code == 429 and not retry else None
     if retry and re.fullmatch(r"[0-9]{1,8}", retry):
         hint += f" Повтори запрос через {retry} с."

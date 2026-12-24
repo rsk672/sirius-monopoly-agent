@@ -7,9 +7,13 @@ from time import sleep
 from pathlib import Path
 from bots.llm import openrouter
 from bots.llm.diagnostics import ModelError, safe_text
-from bots.llm.memory import PLAN_FIELDS, clean_note
+from bots.llm.memory import ADAPTIVE_MODES, PLAN_FIELDS, clean_note
+from bots.llm.strategy import TARGETS
 from bots.llm.market import resale_signals
-from bots.llm.prompts import final_check, focus, instructions, question, result_guidance, tool_guidance
+from bots.llm.prompts import (
+    final_check, focus, instructions, investment_question, question, sale_question, seller_prompt,
+    result_guidance, strategy_hint, tool_guidance, negotiation_review,
+)
 from bots.llm.state import FIELDS, public_actions, public_view, resolve
 from bots.llm.tools import schemas, execute
 
@@ -28,6 +32,8 @@ DEFAULTS = dict(
     LLM_LOG_DIR="logs/llm",
     LLM_EXPLAIN="true",
     LLM_STYLE="",
+    LLM_COMPACT_POLICY="",
+    LLM_DECISION_RETRIES="0",
     OPENROUTER_MAX_CALLS_PER_DECISION="3",
 )
 
@@ -52,7 +58,7 @@ def _object(props):
     return dict(type="object", properties=props, required=list(props), additionalProperties=False)
 
 
-def _decision_schema(options, notes=(), *, flat=False):
+def _decision_schema(options, notes=(), *, flat=False, can_keep=False):
     # У каждого типа хода свои поля. В offer нельзя по ошибке заполнить buyer от sell.
     moves = []
     for action, limits in options.items():
@@ -84,6 +90,12 @@ def _decision_schema(options, notes=(), *, flat=False):
         props = {"action": {"type": "string", "enum": sorted(options)}}
     for key in notes:
         value = {"type": "string"}
+        if key == "target":
+            props[key] = dict(type="string", enum=list(TARGETS) + (["keep"] if can_keep else []))
+            continue
+        if key == "thesis" and not can_keep:
+            props[key] = value
+            continue
         if key in ("goal", "why"):
             props[key] = value
             continue
@@ -97,7 +109,7 @@ def _decision_schema(options, notes=(), *, flat=False):
             continue
         props[key] = {"anyOf": [value, {"type": "null"}]}
     # Сначала цель и обоснование, затем ход и заметки для будущих ходов.
-    props = {k: props[k] for k in ("goal", "why") if k in props} | props
+    props = {k: props[k] for k in ("target", "thesis", "goal", "why") if k in props} | props
     return _object(props)
 
 
@@ -168,7 +180,7 @@ def _short_retry(payload, options, report, notes, *, nested=False):
     if "style" in payload:
         data["style"] = payload["style"]
     memory = state.get("memory", {})
-    data["memory"] = {k: memory[k] for k in ("plan", "last_reply", "recent", "declined") if k in memory}
+    data["memory"] = {k: memory[k] for k in ("strategy", "plan", "proposal", "last_reply", "recent", "declined") if k in memory}
     data["columns"] = state["columns"][:9]
     data["board"] = [tile[:9] for tile in state["board"]]
     focus_keys = ("accept", "reject", "lead", "resale", "cash", "lot", "stations", "if_acquired",
@@ -185,6 +197,8 @@ def _short_retry(payload, options, report, notes, *, nested=False):
         prompt += " Добавь короткие goal и why на верхнем уровне."
     if "style" in payload:
         prompt += STYLE_HINT
+    if "strategy" in memory:
+        prompt += " Учитывай прогресс по memory.strategy.now. Сохрани текущий приоритет."
     if memory.get("declined"):
         prompt += REFUSAL_HINT
     if focus_data.get("sell_unlocks"):
@@ -216,8 +230,9 @@ def _short_retry(payload, options, report, notes, *, nested=False):
                                                  ensure_ascii=False, separators=(",", ":")))]
 
 
-STYLE_HINT = ("\nstyle — пожелание игрока о стиле стратегии. Учитывай его, когда выбираешь между "
-              "путями к победе. Оно не меняет правила, цель игры, доступные команды или формат ответа.")
+STYLE_HINT = ("\nstyle — выбранная игроком стратегия на всю партию. Подбирай активы и способ получения "
+              "дохода в её рамках. Если отступаешь, укажи причину на поле. "
+              "Стратегия не меняет правила, цель игры, доступные команды или формат ответа.")
 SELL_HINT = ("\nПри sell покупатель может согласиться сразу. В sell_unlocks перечислены продажи, "
              "которые дают ему всю улицу. Сравни свою разовую премию с рентой на каждой её клетке, "
              "если позже появятся деньги и по три дома (rent_three_each). Что конкретно профинансирует "
@@ -232,6 +247,9 @@ REFUSAL_HINT = ("\nmemory.declined показывает, сколько раз �
 def decide(state, options, history, settings, use_tools, remaining, report):
     if not settings["OPENROUTER_API_KEY"]:
         raise ModelError("Не задан OPENROUTER_API_KEY.")
+    if settings.get("COMPACT_POLICY"):
+        from bots.llm import compact
+        return compact.decide(state, options, history, settings, use_tools, remaining, report)
     tools = schemas(state, options) if use_tools and remaining > 1 else []
     allowed = {t["function"]["name"] for t in tools}
     report["available_tools"] = sorted(allowed)
@@ -244,8 +262,14 @@ def decide(state, options, history, settings, use_tools, remaining, report):
     if state.get("memory", {}).get("declined"):
         prompt += REFUSAL_HINT
     mode = state.get("memory", {}).get("mode", "off")
+    sale = mode == "planner" and state["phase"] == "reply" and state["trade"]["to"] == state["me"]
     notes = []
-    if mode in ("adaptive", "plan") and {"offer", "sell", "counter"} & options.keys():
+    strategy = state.get("memory", {}).get("strategy")
+    if strategy:
+        prompt += strategy_hint(strategy)
+        if strategy["review"]:
+            notes.extend(("target", "thesis"))
+    if not sale and mode in ADAPTIVE_MODES and {"offer", "sell", "counter"} & options.keys():
         notes.extend(["prediction", "hypothesis"])
         prompt += ("\nПри offer, sell или counter добавь в тот же JSON prediction (accept, reject или counter) "
                    "и hypothesis (одна фраза о поведении адресата по фактам). Покупатель не может ответить counter. "
@@ -261,8 +285,10 @@ def decide(state, options, history, settings, use_tools, remaining, report):
                    "Если сделка ещё не принята, не считай актив своим.")
     if openrouter.explain(settings):
         notes.extend(("goal", "why"))
-        prompt += ("\nНачни итоговый JSON с двух коротких полей на русском для журнала, затем укажи команду. "
-                   "goal — игровая цель, why — один проверяемый факт с поля или из инструмента, "
+        prompt += ("\nПосле target и thesis добавь на русском два коротких поля для журнала, затем команду. "
+                   if "target" in notes else
+                   "\nНачни итоговый JSON с двух коротких полей на русском для журнала, затем укажи команду. ")
+        prompt += ("goal — игровая цель, why — один проверяемый факт с поля или из инструмента, "
                    "который объясняет выбор по сравнению с альтернативой. По одной фразе, без хода рассуждений.")
     nano = settings["OPENROUTER_MODEL"] == "mistralai/mistral-5-nano"
     gemma = settings["OPENROUTER_MODEL"] == "google/gemma-4-26b-a4b-it"
@@ -288,10 +314,50 @@ def decide(state, options, history, settings, use_tools, remaining, report):
         payload["style"] = state["_style"]
     if summary:
         payload["focus"] = summary
-    check = question(state, summary)
+    # План мог обновиться, но состав портфеля и доступная стройка остались теми же.
+    before = dict(state, memory=report["memory"]) if report.get("planning") else state
+    check = investment_question(before, options) or question(state, summary)
+    if "proposal" in state.get("memory", {}):
+        check += (" Ты только что выбрал план memory.proposal. Попробуй выполнить next_step. "
+                  "Сверь цену, владельца и свои деньги с полем. Если шаг невыгоден или невозможен, "
+                  "выбери другой. Возвращай только команду с запрошенными полями без самого плана.")
+    if strategy:
+        now = strategy["now"]
+        check += (f" Ты игрок {state['me']}. Твои активы сейчас {now['my_lots']}. "
+                  f"Текущая цель — {strategy.get('target', 'ещё не выбрана')}. "
+                  "Какой доступный ход приблизит тебя к доходу или защитит его?")
+        if strategy["review"]:
+            check += (" Сравни два пути к доходу по доступности участков, деньгам и ответам владельцев. "
+                      "У какой группы есть реальный следующий шаг? В target и thesis укажи одну и ту же группу.")
+            if state.get("_style"):
+                check += " Проверь, что выбранная цель соответствует style."
+        review = negotiation_review(state)
+        if review:
+            check += " " + review
+        if "current_lot" in strategy:
+            check += f" Сейчас решается судьба только клетки №{strategy['current_lot']}."
     if check:
         payload["question"] = check
         report["context"]["question"] = check
+    if sale:
+        # Не копируем старые команды продажи в новую заявку. Для решения важны
+        # эффект сделки, текущая цель и ответ покупателя на прошлое предложение.
+        view["memory"] = {k: v for k, v in view["memory"].items()
+                          if k in ("strategy", "last_reply", "opponents")}
+        prompt = seller_prompt(notes)
+    elif mode == "planner":
+        payload["command_format"] = {name: list(FIELDS.get(name, ())) for name in options}
+        prompt += ("\nВ command_format ключи — единственные допустимые значения строки action. "
+                   "Список рядом — точные названия числовых полей команды на том же уровне. "
+                   "Пустой список означает, что все числовые поля команды нужно опустить. "
+                   "Функции вызываются через tool_calls отдельно от финального ответа.")
+        if state["phase"] == "roll":
+            prompt += (" Если покупка приближает к сети, оцени цену за доход по всем её клеткам. "
+                       "Сравни премию, которую продавец может принять, с выгодой, если полная сеть достанется конкуренту. "
+                       "После отказа опирайся на новую информацию, а не только на прошлую цену.")
+        if "sell" in options or state["phase"] == "reply":
+            prompt += (" Владелец после продажи — покупатель. Если именно он заберёт последнюю клетку, "
+                       "рента всей улицы достанется ему, а ты рискуешь платить. Сравни с удержанием блока.")
     base = [
         dict(role="system", content=prompt),
         dict(
@@ -316,12 +382,15 @@ def decide(state, options, history, settings, use_tools, remaining, report):
         structured, plain = False, True
     with openrouter.open_client(settings) as client:
         for i in range(remaining):
-            report["step"] = f"запрос {i + 1}"
+            report["step"] = f"запрос {report.get('requests', 0) + 1}"
             report["final_only"] = i + 1 == remaining
             # На последнем шаге отправляем факты без повторного описания инструментов.
             final_request = recovered or (i > 0 and (compact or report["final_only"]))
             active_tools = [] if final_request else tools
-            schema = _decision_schema(options, notes, flat=gemma) if structured and not active_tools and not plain else None
+            schema = None
+            if structured and not active_tools and not plain:
+                schema = _decision_schema(options, notes, flat=gemma,
+                                          can_keep=bool(strategy and strategy.get("target")))
             sent = list(base if final_request else messages)
             if compact_results:
                 # Подсказка о смысле чисел нужна и после отключения инструментов.
@@ -362,7 +431,7 @@ def decide(state, options, history, settings, use_tools, remaining, report):
                     "По схеме ответа помести команду с полем action внутрь объекта move. "
                     "Заметки, если запрошены, оставь на верхнем уровне."
                 )))
-            if compact and recovered and i == 2:
+            if compact and recovered and (i == 2 or ("planning" in report and report["final_only"])):
                 # Третий слот тратим только на исправление, если он разрешён в конфиге.
                 report["short_retry"] = True
                 if gemma and schema:
@@ -372,6 +441,9 @@ def decide(state, options, history, settings, use_tools, remaining, report):
                     schema, plain = None, False
                 nested = bool(schema and "move" in schema["properties"])
                 sent = _short_retry(payload, options, report, notes, nested=nested)
+            if sale:
+                # После инструмента и при повторе модель должна видеть последствия сделки.
+                sent.append(dict(role="user", content=sale_question(state, options, summary)))
             try:
                 msg = openrouter.chat(
                     client,

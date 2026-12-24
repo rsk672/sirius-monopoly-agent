@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Catalog, Requests } from './types';
-import { Token, money, usesManualReserve } from './ui';
+import { AgentSettings, Token, money, readAgentOptions, usesManualReserve } from './ui';
 
 const descriptions: Record<string,string> = {
   simple: 'Покупает свободные объекты и участвует в торгах с учётом резерва.',
@@ -24,6 +24,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
     const seed = form.get('seed');
     onStart({
       bots: selectedBots,
+      llm_options: selectedBots.map((code, i) => code === 'llm' ? readAgentOptions(form, i) : null),
       seed: seed === '' ? (Date.now() >>> 0) : Number(seed),
       bot_params: showReserve ? { reserve: Number(form.get('reserve')) } : {},
     });
@@ -64,6 +65,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
               )}
             </select>
             <p>{descriptions[code] ?? 'Выбранная стратегия будет управлять этим соперником.'}</p>
+            {code === 'llm' && <AgentSettings index={i} />}
           </article>
         )}
       </div>

@@ -32,6 +32,33 @@ class LLMStatsTests(unittest.TestCase):
         ident=state['game_id'];self.addCleanup(sessions.pop,ident)
         return state,sessions[ident].game
 
+    def test_default_empty_and_custom_styles_are_distinct(self):
+        os.environ["LLM_STYLE"] = "Собирай станции"
+        initial, g = self.new(bots=["llm", "llm", "llm"],
+                              llm_options=[{}, {"style": ""}, {"style": "Строй дома"}])
+        self.assertEqual([p.strategy.style for p in g.players[1:]], ["Собирай станции", "", "Строй дома"])
+        self.assertNotIn("Собирай станции", json.dumps(initial, ensure_ascii=False))
+        self.http.assert_not_called()
+
+    def test_per_seat_memory_modes_in_mixed_game(self):
+        initial, g = self.new(bots=["llm", "experienced", "llm"],
+                              llm_options=[{"memory_mode": "strategy", "style": "Строй дома"},
+                                           None, {"memory_mode": "history"}],
+                              bot_params={"reserve": 100})
+        self.assertEqual(g.players[1].strategy.memory.mode, "strategy")
+        self.assertEqual(g.players[3].strategy.memory.mode, "history")
+        self.assertEqual(g.players[1].strategy.style, "Строй дома")
+        self.assertEqual(g.players[3].strategy.style, "")
+        self.assertNotIn("Строй дома", json.dumps(initial, ensure_ascii=False))
+        self.assertNotIn("memory", initial["players"][1])
+        self.http.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.new(bots=["llm"], llm_options=[])
+        with self.assertRaises(ValueError):
+            self.new(bots=["llm"], llm_options=[{"memory_mode": "wrong"}])
+        with self.assertRaises(ValueError):
+            self.new(bots=["llm"], llm_options=[{"max_requests": 500}])
+
     def test_initial_zero_calls_and_successful_model_decision(self):
         initial,g=self.new(bot_params={'use_tools':False})
         self.assertNotIn('llm',initial['players'][0]);self.http.assert_not_called()

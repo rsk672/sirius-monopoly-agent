@@ -21,16 +21,17 @@ class TransportTests(unittest.TestCase):
     def reply(self, **message):
         self.http.return_value = httpx.Response(200,json={'choices':[{'finish_reason':'stop','message':message}]})
 
-    def ask(self, tools=(), messages=None):
+    def ask(self):
+        schema = {"type": "object", "properties": {}, "additionalProperties": False}
         with open_client(self.settings) as client:
-            return chat(client, messages or self.messages, self.settings, list(tools), self.report)
+            return chat(client, self.messages, self.settings, {}, self.report, response_schema=schema)
 
-    def test_sdk_path_and_json_object(self):
+    def test_sdk_path_and_json_schema(self):
         self.reply(content='{"action":"buy"}')
         self.assertEqual(self.ask()['content'],'{"action":"buy"}')
         req=self.http.call_args.args[0]
         self.assertEqual(str(req.url),'https://example.test/api/v1/chat/completions')
-        self.assertEqual(json.loads(req.content)['response_format'],{'type':'json_object'})
+        self.assertEqual(json.loads(req.content)['response_format']['type'], 'json_schema')
         self.assertEqual(req.headers['Authorization'],'Bearer test-key')
         self.assertEqual(self.report['requests'],1)
 
@@ -56,7 +57,7 @@ class TransportTests(unittest.TestCase):
         self.reply(role='assistant',content='{"action":"buy"}',refusal=None)
         msg=self.ask()
         payload=json.loads(self.http.call_args.args[0].content)
-        self.assertNotIn('response_format',payload)
+        self.assertTrue(payload['response_format']['json_schema']['strict'])
         self.assertNotIn('refusal',msg)
         self.assertEqual(payload['reasoning']['effort'],'low')
         self.assertEqual(payload['provider']['only'],['groq'])
@@ -77,15 +78,13 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(self.report["token_limit"], 768)
         self.assertEqual(self.report["reasoning_tokens"], 767)
 
-    def test_provider_error_detail_is_separate_and_redacted_for_log(self):
-        self.http.return_value=httpx.Response(400,json={'error':{'message':'Upstream error', 'code':400,
-            'metadata':{'raw':json.dumps({'error':{'message':"attempted to call tool 'json' which was not in request.tools",'failed_generation':'PRIVATE_OUTPUT'}})}}})
-        with self.assertRaises(ModelError) as err: self.ask()
-        self.assertIn('HTTP 400',str(err.exception))
-        self.assertIn('инструмент',str(err.exception))
-        self.assertNotIn('PRIVATE_OUTPUT',err.exception.detail)
-        self.assertNotIn('test-key',safe_text('Bearer test-key','test-key'))
-        self.assertEqual(self.report['requests'],1)
+    def test_provider_error_does_not_expose_secret_or_response(self):
+        self.http.return_value = httpx.Response(400, json={"error": {"message": "PRIVATE_OUTPUT"}})
+        with self.assertRaisesRegex(ModelError, "HTTP 400") as err:
+            self.ask()
+        self.assertNotIn("PRIVATE_OUTPUT", str(err.exception))
+        self.assertNotIn("test-key", safe_text("Bearer test-key", "test-key"))
+        self.assertEqual(self.report["requests"], 1)
 
     def test_timeout_and_no_implicit_retry(self):
         self.http.side_effect=httpx.ReadTimeout('timeout')

@@ -101,7 +101,7 @@ export type Requests = {
   advance: SessionRef;
 };
 
-export type MemoryMode = 'strategy' | 'planner' | 'plan' | 'adaptive' | 'history' | 'off';
+export type MemoryMode = 'planner' | 'adaptive' | 'off';
 
 export type AgentOptions = {
   memory_mode?: MemoryMode;

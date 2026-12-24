@@ -1,10 +1,9 @@
 """Ситуационные инструменты. Получают снимок, а не изменяемый объект Game."""
 
-import json
 from engine import BOARD, GROUPS, STATIONS, UTILITIES
-from bots.llm.economy import can_resell, network_change, network_income, offer_scenarios, resale, street_growth
+from bots.llm.economy import can_resell, network_change, network_income, offer_scenarios, street_growth
 from bots.llm.market import analyze_market, get_opponent_profile, past_interest
-from bots.llm.state import first_house_budget, resolve, two_lot_options
+from bots.llm.state import first_house_budget, resolve
 
 
 def _rent(s, i, dice):
@@ -43,100 +42,21 @@ def _risk(s, cash):
     return {"insufficient_out_of_36": sum(x > cash for x in needs), "max_needed": max(needs)}
 
 
-def _parameters(s, name, options):
-    """Формируем схему на этом ходу. Не просим модель угадывать владельца участка."""
-    if name in ("analyze_market", "get_opponent_profile"):
-        fields = {"lot": dict(type="integer", description="Номер участка на поле.")}
-        if name == "get_opponent_profile":
-            fields["player_id"] = dict(type="integer", enum=[
-                p["id"] for p in s["players"] if p["id"] != s["me"] and not p["out"]
-            ])
-        return fields
-    if name == "compare_buildings":
-        return {}
-    if name == "evaluate_purchase":
-        if s["phase"] == "auction":
-            low, high = options["limit"]["amount"]
-            price = dict(type="integer", minimum=low, maximum=high,
-                         description=f"Твой возможный потолок от {low} до {high} включительно. "
-                                     f"Для сравнения также посчитаю ставку {low}.")
-        else:
-            lot = s["players"][s["me"]]["pos"]
-            price = dict(type="integer", enum=[BOARD[lot].price], description="Номинал участка.")
-        return {"price": price}
-
-    if s["phase"] == "reply":
-        price = s["trade"]["price"]
-        if "counter" in options:
-            return {"price": dict(type="integer", minimum=price,
-                                  description="Цена из предложения или более высокая встречная цена.")}
-        fields = {"price": dict(type="integer", enum=[price], description="Цена из предложения.")}
-        if can_resell(s) and not s["mortgaged"][s["trade"]["lot"]]:
-            _resale_fields(s, fields, exclude=s["trade"]["to"])
-        return fields
-
-    bids = options.get("offer", {}).get("price_by_lot", {})
-    asks = options.get("sell", {}).get("max_price_by_lot_then_buyer", {})
-    lots = sorted(set(bids) | set(asks))
-    fields = {
-        "lot": dict(type="integer", enum=lots, description="Чужой участок из offer для покупки или свой из sell для продажи."),
-        "price": dict(type="integer", minimum=1, description="Цена сделки в пределах бюджета покупателя."),
-    }
-    # Схема общая для нескольких участков, но предыдущая цена у каждого своя.
-    refused = {i: low - 1 for i, (low, _) in bids.items() if low > 1}
-    if refused:
-        prices = ", ".join(f"№{lot} — {price}" for lot, price in refused.items())
-        fields["price"]["description"] += (
-            f" Продавец уже отказался от этих цен за участки ({prices}). "
-            "Для каждого из них проверяй только более высокую цену. "
-        )
-    if len(lots) == 1 and bids:
-        fields["price"]["minimum"] = bids[lots[0]][0]
-    pairs = two_lot_options(s, options)
-    if pairs:
-        fields["next_lot"] = dict(type="integer", enum=sorted(i for p in pairs for i in p["lots"]),
-                                  description="Только для пары из offer.pairs. Второй чужой участок той же улицы.")
-        fields["next_price"] = dict(type="integer", minimum=1, description="Предполагаемая цена второго участка.")
-    if any(len(buyers) > 1 for buyers in asks.values()):
-        buyers = sorted({buyer for limits in asks.values() for buyer in limits})
-        fields["player"] = dict(type="integer", enum=buyers,
-                                description="При продаже укажи покупателя для подробного расчёта или пропусти для сравнения всех по этой цене.")
-    if can_resell(s) and any(not s["mortgaged"][lot] for lot in bids):
-        _resale_fields(s, fields)
-    return fields
-
-
-def _resale_fields(s, fields, exclude=None):
-    buyers = [p["id"] for p in s["players"] if p["id"] not in (s["me"], exclude) and not p["out"]]
-    if len(buyers) >= (2 if exclude is None else 1):
-        fields["resell_to"] = dict(type="integer", enum=buyers,
-                                  description="Третий игрок для расчёта перепродажи вместе с resell_price.")
-        fields["resell_price"] = dict(type="integer", minimum=1, description="Предполагаемая цена перепродажи.")
-
-
-def schemas(s, options):
-    """Модель видит только инструменты для текущей фазы."""
-    descriptions = {}
+def available(s, options):
+    """Имена и аргументы расчётов, которые можно запросить в текущей позиции."""
+    queries = {}
     if "buy" in options or "limit" in options:
-        descriptions["evaluate_purchase"] = "Проверь цену покупки или потолок ставки до решения. Покажет остаток денег, риск платежей, сбор группы и блокировку соперника."
-    if "offer" in options or "sell" in options or "accept" in options or "counter" in options:
-        descriptions["evaluate_trade"] = "Проверь конкретную сделку до предложения или согласия. Покажет твою роль, изменение капитала сторон, возможность строить и риск нехватки денег."
+        queries["evaluate_purchase"] = ["price"]
+    if {"offer", "sell", "accept", "counter"} & options.keys():
+        queries["evaluate_trade"] = ["price"] if s["phase"] == "reply" else ["lot", "price"]
     if "build" in options:
-        descriptions["compare_buildings"] = "Сравни прирост ренты, шанс попадания соперников следующим броском и остаток денег после постройки."
-    if "evaluate_trade" in descriptions:
+        queries["compare_buildings"] = []
+    if "evaluate_trade" in queries:
         if len(s["players"]) > 2 or s.get("memory"):
-            descriptions["analyze_market"] = "Для кого ценен участок? Сравни бюджеты, стройку, сеть и прошлый спрос."
+            queries["analyze_market"] = ["lot"]
         if s.get("_samples"):
-            descriptions["get_opponent_profile"] = "Ответы соперника в роли продавца и покупателя. lot уточняет последние сделки."
-    result = []
-    for name, description in descriptions.items():
-        fields = _parameters(s, name, options)
-        required = ["player_id"] if name == "get_opponent_profile" else [k for k in fields if k in ("lot", "price")]
-        params = dict(type="object", required=required,
-                      additionalProperties=False, properties=fields)
-        result.append(dict(type="function", function=dict(name=name, description=description,
-                                                          parameters=params)))
-    return result
+            queries["get_opponent_profile"] = ["player_id"]
+    return queries
 
 
 def _group(lot):
@@ -209,27 +129,25 @@ def purchase_margin(s, purchases):
     return capital[me] - s["players"][me]["capital"], capital[me] - rival
 
 
-def _chain(s, options, lot, price, next_lot, next_price):
+def _chain(s, options, lot, price):
     """Оценка двух согласий и альтернативы, где второй продавец отказывает."""
-    pair = next((p for p in two_lot_options(s, options) if lot in p["lots"]), None)
-    if not pair:
-        if next_lot is not None or next_price is not None:
-            raise ValueError("Для покупки двух участков выбери пару из offer.pairs.")
+    group = GROUPS.get(BOARD[lot].group, ())
+    if len(group) != 3 or s["trades_left"] < 2 or not s["stock"]["houses"]:
         return None
-    other = next(i for i in pair["lots"] if i != lot)
-    if next_lot is not None and next_lot != other:
-        raise ValueError(f"Второй участок этой улицы — {other}.")
-    low, high = options["offer"]["price_by_lot"][other]
-    if next_price is None:
-        next_price = max(low, BOARD[other].price)
-    elif not low <= next_price <= high:
-        raise ValueError(f"Цена второго предложения должна быть от {low} до {high}.")
-
+    if any(s["mortgaged"][i] for i in group):
+        return None
+    missing = [i for i in group if i != lot and s["owners"][i] != s["me"]]
+    prices = options["offer"]["price_by_lot"]
+    if len(missing) != 1 or missing[0] not in prices:
+        return None
+    other = missing[0]
+    low = prices[other][0]
+    next_price = max(low, BOARD[other].price)
     cash = s["players"][s["me"]]["cash"]
     delta, lead = purchase_margin(s, [(lot, price), (other, next_price)])
     after = cash - price - next_price - BOARD[lot].build
     return dict(next_lot=other, next_seller=s["owners"][other], assumed_price=next_price,
-                cash_if_refused=cash-price, cash_with_house=after,
+                cash_if_refused=cash - price, cash_with_house=after,
                 enough_cash=after >= 0, capital_delta=delta, lead_after=lead)
 
 
@@ -247,14 +165,9 @@ def _construction_scenario(s, trade):
     )
 
 
-def evaluate_trade(s, options, history, price, lot=None, player=None, next_lot=None, next_price=None,
-                   resell_to=None, resell_price=None):
-    """Различаем чью-то оферту, собственную продажу и ответ покупателя."""
+def evaluate_trade(s, options, history, price, lot=None):
+    """При ответе участок уже известен. При продаже сравниваем всех покупателей."""
     me = s["me"]
-    broker = resell_to is not None or resell_price is not None
-    if broker and ((s["phase"] != "reply" and lot not in options.get("offer", {}).get("price_by_lot", {}))
-                   or next_lot is not None or next_price is not None):
-        raise ValueError("Для перепродажи оцени одну покупку у другого владельца.")
     if s["phase"] == "reply":
         trade = s["trade"]
         buyer, seller, lot = trade["from"], trade["to"], trade["lot"]
@@ -263,52 +176,32 @@ def evaluate_trade(s, options, history, price, lot=None, player=None, next_lot=N
     elif lot in options.get("offer", {}).get("price_by_lot", {}):
         resolve(dict(action="offer", lot=lot, price=price), options)
         buyer, seller = me, s["owners"][lot]
-        if player is not None and seller != player:
-            raise ValueError("Продавец не владеет участком.")
     else:
         buyers = options.get("sell", {}).get("max_price_by_lot_then_buyer", {}).get(lot, {})
         if not buyers:
             raise ValueError("Участок недоступен для сделки. Выбери участок из списка или roll.")
-        if player is None and len(buyers) > 1:
-            if next_lot is not None or next_price is not None:
-                raise ValueError("Второй участок возможен только при покупке пары до броска.")
+        if len(buyers) > 1:
             if not 1 <= price <= max(buyers.values()):
                 raise ValueError(f"Допустимая цена продажи от 1 до {max(buyers.values())} включительно.")
             return _compare_buyers(s, options, history, lot, price, buyers)
-        if player is None:
-            player = next(iter(buyers))
-        resolve(dict(action="sell", lot=lot, price=price, buyer=player), options)
-        buyer, seller = player, me
+        buyer, seller = next(iter(buyers)), me
+        resolve(dict(action="sell", lot=lot, price=price, buyer=buyer), options)
 
-    trade = _trade_effects(s, options, history, lot, price, buyer, seller, next_lot, next_price)
+    trade = _trade_effects(s, options, history, lot, price, buyer, seller)
     if s["phase"] == "reply":
         trade["priced_action"] = "accept" if price == s["trade"]["price"] else "counter"
         trade["current_offer"] = s["trade"]["price"]
-    if broker:
-        # Цепочка перепродажи и покупка пары — разные сценарии.
-        trade.pop("if_both_accept", None)
-        scenario = resale(s, trade, resell_to, resell_price)
-        # После двух согласий лот оказывается у третьего игрока. Его набор и деньги
-        # такие же, как при прямой покупке у исходного владельца по второй цене.
-        final = _trade_effects(s, options, history, lot, resell_price, resell_to, seller)
-        for field in ("buyer_cash", "buyer_completes_set", "buyer_can_build_in_group", "possible_build", "street_growth"):
-            if field in final:
-                scenario["if_accepted"][field] = final[field]
-        if "network" in final:
-            scenario["if_accepted"]["buyer_network"] = final["network"]["buyer"]
-        trade["resale"] = scenario
-    elif can_resell(s) and me == buyer and not s["mortgaged"][lot]:
+    if can_resell(s) and me == buyer and not s["mortgaged"][lot]:
         # Подсветим историю именно проверяемого участка. Заявки уже закрыты.
         demand = [dict(bid, profit_at_past_bid=bid["bid"] - price,
                        cash_now=s["players"][bid["buyer"]]["cash"])
-                  for bid in (past_interest(s, lot) or s.get("memory", {}).get("past_bids", []))
-                  if bid["lot"] == lot and bid["buyer"] not in (buyer, seller)]
+                  for bid in past_interest(s, lot)]
         if demand:
             trade["past_demand"] = demand
     return trade
 
 
-def _trade_effects(s, options, history, lot, price, buyer, seller, next_lot=None, next_price=None):
+def _trade_effects(s, options, history, lot, price, buyer, seller):
     me = s["me"]
     t = BOARD[lot]
     interest = t.interest if s["mortgaged"][lot] else 0
@@ -343,11 +236,9 @@ def _trade_effects(s, options, history, lot, price, buyer, seller, next_lot=None
             who: income[who] + result[who + "_capital_delta"] for who in ("buyer", "seller")
         }
     if me == buyer and s["phase"] == "roll":
-        chain = _chain(s, options, lot, price, next_lot, next_price)
+        chain = _chain(s, options, lot, price)
         if chain:
             result["if_both_accept"] = chain
-    elif next_lot is not None or next_price is not None:
-        raise ValueError("Второй участок возможен только при покупке пары до броска.")
     group = _group(lot)
     result["rent_change"] = [
         dict(lot=i, before=_rent(s, i, 7), after=_rent(after, i, 7))
@@ -412,16 +303,9 @@ def compare_buildings(s, options):
 
 
 def run(name, args, s, options, history):
-    available = {t["function"]["name"]: t["function"]["parameters"] for t in schemas(s, options)}
-    if name not in available:
-        raise ValueError("Инструмент недоступен.")
-    required = set(available[name]["required"])
-    allowed = set(available[name]["properties"])
-    if name == "evaluate_trade" and s["phase"] == "roll":
-        # Старые клиенты могут явно передать владельца. Проверим, что он верный.
-        allowed.add("player")
-    if not isinstance(args, dict) or not required <= set(args) <= allowed:
-        raise ValueError("Проверь поля инструмента. Обязательные поля: " + ", ".join(sorted(required)))
+    fields = available(s, options).get(name)
+    if fields is None or set(args) != set(fields):
+        raise ValueError("Инструмент или его параметры недоступны.")
     if any(type(v) is not int or v < 0 for v in args.values()):
         raise ValueError("Аргументы инструмента должны быть неотрицательными целыми числами.")
     if name == "evaluate_purchase":
@@ -433,36 +317,3 @@ def run(name, args, s, options, history):
     if name == "analyze_market":
         return analyze_market(s, **args)
     return compare_buildings(s, options)
-
-
-def execute(call, allowed, s, options, history, attempt=None):
-    if attempt is None:
-        attempt = {}
-    if (
-        not isinstance(call, dict)
-        or call.get("type") != "function"
-        or not isinstance(call.get("id"), str)
-        or not call["id"]
-    ):
-        raise ValueError("Неверный вызов инструмента.")
-    f = call.get("function")
-    if not isinstance(f, dict) or f.get("name") not in allowed:
-        raise ValueError("Инструмент недоступен.")
-    attempt["name"] = f["name"]
-    attempt["reason"] = "Неверный формат аргументов."
-    args = json.loads(f["arguments"])
-    if not isinstance(args, dict):
-        raise ValueError("Параметры должны быть объектом.")
-    # При ошибке сохраняем лишь известные числовые поля, без исходного ответа модели.
-    attempt["arguments"] = {k: args[k] for k in ("lot", "player", "player_id", "price", "next_lot", "next_price",
-                                               "resell_to", "resell_price") if type(args.get(k)) is int}
-    try:
-        result = run(f["name"], args, s, options, history)
-    except ValueError as err:
-        attempt["reason"] = str(err)  # Сообщения проверок в run и resolve написаны нами.
-        raise
-    return dict(
-        role="tool",
-        tool_call_id=call["id"],
-        content=json.dumps(result, ensure_ascii=False, separators=(",", ":")),
-    )

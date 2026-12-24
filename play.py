@@ -179,7 +179,7 @@ def handle_api(path, body):
             if isinstance(strategy, LLMBot) and strategy.last_diagnostic:
                 # В журнале остаются потолок, план, варианты цен и результаты расчётов.
                 public = ("player", "round", "phase", "requests", "requests_used", "ms",
-                          "tool_calls", "tools_used", "model", "provider", "cost")
+                          "tool_calls", "model", "provider", "cost")
                 diagnostic = {k: strategy.last_diagnostic[k] for k in public
                               if k in strategy.last_diagnostic}
                 diagnostic["action"] = action["type"]

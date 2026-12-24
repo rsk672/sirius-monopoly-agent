@@ -10,11 +10,8 @@ export function usesManualReserve(code: string) {
 }
 
 export const memoryNames = {
-  strategy: 'Долгосрочная цель',
-  planner: 'Отдельный план',
-  plan: 'Короткий план',
-  adaptive: 'Прогнозы сделок',
-  history: 'История ходов',
+  planner: 'Долгосрочная цель и история сделок',
+  adaptive: 'Только история сделок',
   off: 'Без памяти',
 } satisfies Record<MemoryMode, string>;
 
@@ -27,20 +24,18 @@ export function readAgentOptions(form: FormData, index: number): AgentOptions {
 }
 
 export function AgentSettings({ index }: { index: number }) {
-  const [mode, setMode] = useState('strategy');
   const [preset, setPreset] = useState('server');
   const [draft, setDraft] = useState('');
   const selected = strategies.find(s => s.id === preset);
   const text = selected ? selected.text ?? '' : draft;
   return <div className="agent-settings">
     <label>Память ИИ
-      <select name={'memory' + index} value={mode} onChange={event => setMode(event.target.value)}>
+      <select name={'memory' + index} defaultValue="planner">
         {Object.entries(memoryNames).map(([id, label]) =>
           <option key={id} value={id}>{label}</option>
         )}
       </select>
     </label>
-    {mode === 'planner' && <small>Перед броском модель может отдельно пересмотреть цель. Для этого нужны три доступных запроса на решение.</small>}
     <label>Стратегия агента
       <select name={'preset' + index} value={preset} onChange={event => setPreset(event.target.value)}>
         {strategies.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}

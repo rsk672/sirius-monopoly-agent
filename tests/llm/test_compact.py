@@ -1,24 +1,30 @@
-"""Бесплатные проверки. Сеть перехватывается в AgentCase."""
-
 import json
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
 from unittest.mock import patch
-
 import httpx
+from engine import Game, Player
+from bots.bots import BotConfig, bot_step
 from bots.llm import compact
-from bots.llm.llm_bot import LLMBot
 from bots.llm.state import menu, snapshot
 
-from .agent_case import AgentCase
 
-
-class CompactTests(AgentCase):
+class AgentTests(unittest.TestCase):
     def setUp(self):
-        super().setUp()
-        os.environ.update(
-            OPENROUTER_PROVIDER="primalabs/mxfp4",
-            OPENROUTER_MODEL="deepseek/deepseek-v4.1-flash-1214",
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {
+            "OPENROUTER_API_KEY": "unittest-dummy", "LLM_LOG_DIR": directory,
+            "OPENROUTER_MODEL": "deepseek/deepseek-v4.1-flash-1214",
+            "OPENROUTER_PROVIDER": "primalabs/mxfp4",
+        }, clear=True))
+        self.enterContext(
+            patch("bots.llm.agent.ENV_FILE", Path(directory) / ".env")
         )
+        self.http = self.enterContext(patch.object(httpx.HTTPTransport, "handle_request"))
+        self.payloads = []
+        self.remaining = []
 
         def reply(request):
             self.payloads.append(json.loads(request.content))
@@ -30,55 +36,29 @@ class CompactTests(AgentCase):
 
         self.http.side_effect = reply
 
-    def start(self, **kwargs):
-        return self.game(
-            compact_policy="campaign", memory_mode="planner", max_calls_per_decision=3, **kwargs
-        )
+    def game(self, **params):
+        bot = BotConfig("LLM", "llm", params).create(0, 42)
+        self.s = bot.strategy
+        return Game([bot, Player(1, "Opponent")])
 
-    def test_explicit_mode(self):
-        self.assertNotIn("COMPACT_POLICY", LLMBot().settings)
-        for key in compact.STYLES:
-            self.assertEqual(LLMBot(compact_policy=key).settings["COMPACT_POLICY"], key)
-        with self.assertRaises(ValueError):
-            LLMBot(compact_policy="bad")
+    def choice(self, k, **params):
+        self.remaining.append({"content": json.dumps(dict(action=k, **params))})
 
-    def test_web_game_inherits_policy_without_exposing_the_key(self):
-        from play import handle_api, sessions
-
-        os.environ["LLM_COMPACT_POLICY"] = "campaign"
-        initial = handle_api(
-            "/api/new", {"bots": ["llm"], "seed": 42, "llm_options": [{"memory_mode": "strategy"}]}
-        )
-        ident = initial["game_id"]
-        self.addCleanup(sessions.pop, ident)
-        game = sessions[ident].game
-        self.assertEqual(game.players[1].strategy.settings["COMPACT_POLICY"], "campaign")
-        self.http.assert_not_called()
-        game.active, game.phase = 1, "buy"
-        game.actor.pos = 11
-        self.choice("buy", why="Нет других владельцев")
-        request = {"game_id": ident, "version": 0}
-        result = handle_api("/api/advance", request)
-        self.assertEqual(game.owners[11], 1)
-        self.assertEqual(handle_api("/api/advance", request), result)
-        self.assertEqual(len(self.payloads), 1)
-        self.assertNotIn("unittest-dummy", json.dumps(result))
-        self.assertNotIn("why", result["llm"])
+    def decisions(self):
+        text = self.s.decision_log.path.read_text(encoding="utf-8")
+        self.assertNotIn("unittest-dummy", text)
+        return [json.loads(line) for line in text.splitlines()]
 
     def test_explicit_empty_style_does_not_inherit_the_strategy_text(self):
-        g = self.start(style="")
+        g = self.game(style="")
         g.owners[5] = 1
         self.choice("roll")
         self.s.choose_action(g)
-        self.assertNotIn(compact.STYLES["campaign"], self.payloads[0]["messages"][0]["content"])
-
-    def test_policy_from_bot_has_priority_over_environment(self):
-        os.environ["LLM_COMPACT_POLICY"] = "campaign"
-        self.assertEqual(LLMBot(compact_policy="builder").settings["COMPACT_POLICY"], "builder")
+        self.assertNotIn(compact.DEFAULT_STYLE, self.payloads[0]["messages"][0]["content"])
 
     def test_temporary_rate_limit_retries_same_position(self):
         os.environ["LLM_DECISION_RETRIES"] = "2"
-        g = self.start()
+        g = self.game()
         g.owners[5] = 1
         self.remaining.append(
             httpx.Response(429, headers={"retry-after": "4"}, json={"error": {"code": 429}})
@@ -93,7 +73,7 @@ class CompactTests(AgentCase):
 
     def test_denied_key_is_not_retried(self):
         os.environ["LLM_DECISION_RETRIES"] = "2"
-        g = self.start()
+        g = self.game()
         g.owners[5] = 1
         self.remaining.append(httpx.Response(403, json={"error": {"code": 403}}))
         with self.assertRaisesRegex(ValueError, "403"):
@@ -102,10 +82,9 @@ class CompactTests(AgentCase):
         self.assertEqual(self.s.model_decisions, 0)
 
     def test_portfolio_visibility_and_trade_freedom(self):
-        g = self.game(compact_policy="portfolio", memory_mode="planner")
+        g = self.game()
         g.owners[16] = g.owners[18] = 0
         g.owners[19] = 1
-        # Прежние отказы — информация, не основание запретить новую цену.
         self.choice("offer", lot=19, price=274, target="16+18+19", why="Изменилась ситуация")
         self.assertEqual(self.s.choose_action(g), {"type": "offer", "lot": 19, "price": 274})
         view = self.payloads[0]["messages"][1]["content"]
@@ -117,7 +96,7 @@ class CompactTests(AgentCase):
         self.assertEqual(self.s.memory.strategy.target, "16+18+19")
 
     def test_counter_has_no_second_confirmation_for_seller(self):
-        g = self.game(compact_policy="receipt", memory_mode="planner")
+        g = self.game()
         g.active = 1
         g.owners[37], g.owners[39] = 1, 0
         self.assertTrue(g.apply(dict(type="offer", lot=39, price=400)))
@@ -134,7 +113,7 @@ class CompactTests(AgentCase):
     def test_receipt_shows_paid_price_only_after_accept(self):
         from bots.llm.portfolio import receipts
 
-        g = self.game(compact_policy="receipt", memory_mode="strategy")
+        g = self.game()
         g.owners[31] = 1
         self.assertTrue(g.apply(dict(type="offer", lot=31, price=300)))
         self.assertTrue(g.apply(dict(type="counter", price=345)))
@@ -148,27 +127,8 @@ class CompactTests(AgentCase):
         self.assertIn("sell начинает новую продажу", view)
         self.assertNotIn("Сделка закрыта", receipts(snapshot(g), menu(g), g.trade_history))
 
-    def test_refusals_do_not_expose_opponent_internals(self):
-        from bots.llm.portfolio import refusals
-
-        memory = {
-            "opponents": {
-                1: {
-                    "last_plot": {"accept": 1, "reject": 7, "counter": 0},
-                    "name": "HIDDEN",
-                    "reserve": 9999,
-                }
-            },
-            "declined": [{"my_action": "offer", "lot": 5, "price": 300, "times": 2}],
-        }
-        text = refusals({"memory": memory})
-        self.assertIn("[1, 7, 0]", text)
-        self.assertIn("5:300×2", text)
-        self.assertNotIn("9999", text)
-        self.assertNotIn("HIDDEN", text)
-
     def test_price_and_goal_come_from_model_in_one_call(self):
-        g = self.start()
+        g = self.game()
         g.owners[5] = 1
         self.choice("offer", lot=5, price=227, buyer=0, target="5+15+25+35", why="Собираю сеть")
         self.assertEqual(self.s.choose_action(g), {"type": "offer", "lot": 5, "price": 227})
@@ -182,7 +142,7 @@ class CompactTests(AgentCase):
         self.assertEqual(self.decisions()[0]["explanation"]["why"], "Собираю сеть")
 
     def test_wrong_lot_is_repaired_by_model(self):
-        g = self.start()
+        g = self.game()
         g.owners[5], g.owners[15] = 1, 0
         self.choice("offer", lot=15, price=200)
         self.choice("offer@5", price=234)
@@ -195,7 +155,7 @@ class CompactTests(AgentCase):
         self.assertNotIn("lot", schema["required"])
 
     def test_tool_result_goes_back_to_model(self):
-        g = self.start()
+        g = self.game()
         g.actor.pos = 5
         g.phase = "buy"
         self.choice("evaluate_purchase", price=200)
@@ -207,7 +167,7 @@ class CompactTests(AgentCase):
         self.assertIn(compact.brief(result["result"]), self.payloads[1]["messages"][-1]["content"])
 
     def test_option_to_refuse_and_user_style(self):
-        g = self.start(use_tools=False, style="Коплю на дома")
+        g = self.game(use_tools=False, style="Коплю на дома")
         g.owners[5] = 1
         self.choice("roll", price=111, lot=5)
         self.assertEqual(self.s.choose_action(g), {"type": "roll"})
@@ -215,37 +175,8 @@ class CompactTests(AgentCase):
         self.assertNotIn("Коплю на дома", system["content"])
         self.assertIn("Коплю на дома", user["content"])
 
-    def test_last_lot_warning_does_not_remove_sale(self):
-        g = self.start()
-        g.owners[16] = g.owners[19] = 1
-        g.owners[18] = 0
-        state = snapshot(g)
-        options = menu(g)
-        self.assertIn(18, options["sell"]["max_price_by_lot_then_buyer"])
-        self.assertIn("[18,1]", compact.position(state, options, race=True))
-        self.assertIsNotNone(compact.street_info(state, 18, 1, 100))
-        self.assertIsNone(compact.street_info(state, 5, 1, 100))
-
-    def test_negotiation_context_uses_public_rent_and_own_bids(self):
-        g = self.start()
-        g.actor.pos = 39
-        g.owners[5] = 1
-        g.owners[15] = 1
-        s = snapshot(g)
-        s["memory"] = {
-            "declined": [
-                {"my_action": "offer", "lot": 5, "price": 252, "times": 2},
-                {"my_action": "sell", "lot": 1, "price": 145, "times": 1},
-            ]
-        }
-        text = compact.negotiation_context(s, menu(g))
-        self.assertIn("5/252/2", text)
-        self.assertNotIn("1/145/1", text)
-        self.assertIn('"5":50', text)
-        self.assertNotIn('"15":50', text)
-
     def test_rival_completion_visible_before_purchase_and_at_auction(self):
-        g = self.start()
+        g = self.game()
         g.actor.pos = 19
         g.actor.cash = 176
         g.owners[16] = g.owners[18] = 1
@@ -263,3 +194,50 @@ class CompactTests(AgentCase):
         self.assertNotIn("Залог доступен", at_auction)
         s["owners"][16] = -1
         self.assertNotIn("полную улицу", compact.lot_context(s, {}))
+
+    def test_no_bid_before_the_ceiling_and_reset_on_new_auction(self):
+        g = self.game()
+        g.actor.cash = 187
+        g.phase = "auction"
+        g.auction = dict(lot=31, bid=0, leader=-1, next=0, dropped=[False, False])
+        self.choice("limit", amount=37)
+        for bid, expected in [(0, 10), (11, 21), (32, 37)]:
+            g.auction["bid"] = bid
+            self.assertEqual(self.s.choose_action(g), {"type": "bid", "amount": expected})
+        g.auction["bid"] = 38
+        self.assertEqual(self.s.choose_action(g), {"type": "pass"})
+        self.assertEqual(self.s.requests_used, 1)
+        g.auction = dict(lot=1, bid=29, leader=1, next=0, dropped=[False, False])
+        self.choice("pass")
+        self.assertEqual(self.s.choose_action(g), {"type": "pass"})
+        self.assertEqual(self.s.requests_used, 2)
+
+    def test_no_budget_no_network(self):
+        g = self.game(max_requests=0)
+        g.phase = "buy"
+        g.actor.pos = 11
+        with self.assertRaisesRegex(ValueError, "бюджет"):
+            bot_step(g)
+        self.assertEqual(
+            (self.s.budget_exhaustions, self.s.fallback_count, self.http.call_count), (1, 0, 0)
+        )
+
+    def test_invalid_moves_stop_without_substituting_a_bot(self):
+        game = self.game(max_calls_per_decision=2)
+        game.owners[5] = 1
+        self.choice("offer", lot=5, price=-3)
+        self.choice("offer@5", price=-3)
+        with self.assertRaisesRegex(ValueError, "Ход не сделан"):
+            bot_step(game)
+        self.assertIsNone(game.trade)
+        self.assertEqual((self.s.requests_used, self.s.model_decisions), (2, 0))
+
+    def test_only_planner_asks_for_a_target(self):
+        for mode in ("planner", "adaptive", "off"):
+            game = self.game(memory_mode=mode)
+            game.owners[5] = 1
+            self.choice("roll")
+            self.s.choose_action(game)
+            schema = self.payloads[-1]["response_format"]["json_schema"]["schema"]
+            self.assertEqual("target" in schema["required"], mode == "planner")
+            self.assertEqual(bool(self.s.memory.context(game, None)), mode != "off")

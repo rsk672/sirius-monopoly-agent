@@ -42,13 +42,13 @@ class LLMStatsTests(unittest.TestCase):
 
     def test_per_seat_memory_modes_in_mixed_game(self):
         initial, g = self.new(bots=["llm", "experienced", "llm"],
-                              llm_options=[{"memory_mode": "strategy", "style": "Строй дома"},
-                                           None, {"memory_mode": "history"}],
+                              llm_options=[{"memory_mode": "planner", "style": "Строй дома"},
+                                           None, {"memory_mode": "adaptive"}],
                               bot_params={"reserve": 100})
-        self.assertEqual(g.players[1].strategy.memory.mode, "strategy")
-        self.assertEqual(g.players[3].strategy.memory.mode, "history")
+        self.assertEqual(g.players[1].strategy.memory.mode, "planner")
+        self.assertEqual(g.players[3].strategy.memory.mode, "adaptive")
         self.assertEqual(g.players[1].strategy.style, "Строй дома")
-        self.assertEqual(g.players[3].strategy.style, "")
+        self.assertIsNone(g.players[3].strategy.style)
         self.assertNotIn("Строй дома", json.dumps(initial, ensure_ascii=False))
         self.assertNotIn("memory", initial["players"][1])
         self.http.assert_not_called()
@@ -73,7 +73,10 @@ class LLMStatsTests(unittest.TestCase):
     def test_failed_request_leaves_web_session_retryable(self):
         initial,g=self.new(bot_params={'use_tools':True})
         g.active,g.phase=1,'buy';g.actor.pos=11;g.actor.cash=240
-        self.http.side_effect=[response({'role':'assistant','content':None,'tool_calls':[{'id':'board','type':'function','function':{'name':'evaluate_purchase','arguments':json.dumps({'price':BOARD[11].price})}}]},'tool_calls'),httpx.Response(400,json={'error':{'message':'provider error','code':400}})]
+        self.http.side_effect = [
+            response({"content": json.dumps({"action": "evaluate_purchase", "price": BOARD[11].price})}),
+            httpx.Response(400, json={"error": {"message": "provider error", "code": 400}}),
+        ]
         request = {"game_id": initial["game_id"], "version": 0}
         with self.assertRaisesRegex(ValueError, "400"):
             handle_api("/api/advance", request)

@@ -1,7 +1,7 @@
 """Открытые предложения и последствия передачи участка. Решения остаются у модели."""
 
 from engine import BOARD, GROUPS, STATIONS, UTILITIES
-from bots.llm.economy import can_resell, network_change
+from bots.llm.economy import network_change
 from bots.llm.state import completes_street, first_house_budget
 
 
@@ -18,13 +18,11 @@ def _bucket(r):
     return kind + ("_mortgaged" if r["mortgaged"] else "")
 
 
-def get_opponent_profile(s, player_id, lot=None):
+def get_opponent_profile(s, player_id):
     """Что игрок делал в роли продавца и покупателя в сравнимых условиях."""
     if (not 0 <= player_id < len(s["players"]) or player_id == s["me"]
             or s["players"][player_id]["out"]):
         raise ValueError("Укажи номер активного соперника.")
-    if lot is not None:
-        _check_lot(lot)
     p = s["players"][player_id]
     result = dict(player=player_id, cash=p["cash"], capital=p["capital"], responses={}, recent=[])
     # Разделяем собственную заявку игрока и его реакцию на чужую заявку.
@@ -35,11 +33,9 @@ def get_opponent_profile(s, player_id, lot=None):
             group = r["role"] + "_" + _bucket(r)
             counts = result["responses"].setdefault(group, dict(accept=0, reject=0, counter=0))
             counts[r["reply"]] += 1
-        if (lot is None or lot == r["lot"]) and len(result["recent"]) < 5:
+        if len(result["recent"]) < 5:
             result["recent"].append({k: r[k] for k in ("round", "lot", "buyer", "seller",
                                                        "price", "actor", "reply", "counter")})
-    if lot is not None:
-        result.update(lot=lot, owner=s["owners"][lot], nominal=BOARD[lot].price)
     return result
 
 
@@ -91,32 +87,3 @@ def analyze_market(s, lot):
                 row["rent_with_first_house"] = tile.rents[1]
         result["candidates"].append(row)
     return result
-
-
-def resale_signals(s, options):
-    """Когда есть наблюдавшийся спрос, сверяем цену, остаток попыток и смену владельца."""
-    if not s.get("_samples"):
-        return []
-    me = s["me"]
-    sell = options.get("sell", {}).get("max_price_by_lot_then_buyer", {})
-    lots = list(sell)
-    if s["phase"] == "reply" and s["trade"]["from"] == me:
-        lots.append(s["trade"]["lot"])
-    signals = []
-    for lot in lots:
-        for bid in past_interest(s, lot):
-            buyer = bid["buyer"]
-            info = dict(lot=lot, past_bid=bid["bid"], by=buyer, bid_round=bid["round"],
-                        cash_now=s["players"][buyer]["cash"], last_for_buyer=completes_street(s, buyer, lot))
-            if lot in sell:
-                if buyer not in sell[lot]:
-                    continue
-                info["sale_possible_now"] = True
-                info["max_legal_price"] = sell[lot][buyer]
-            elif not s["mortgaged"][lot]:
-                info.update(sale_after_accept_possible_now=can_resell(s, buyer, lot),
-                            spread_at_old_bid=bid["bid"] - s["trade"]["price"])
-            else:
-                continue
-            signals.append(info)
-    return sorted(signals, key=lambda x: -x["bid_round"])[:4]

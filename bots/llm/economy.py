@@ -41,22 +41,6 @@ def network_income(s, change):
                 seller=(players - 1) * seller_gain - buyer_gain)
 
 
-def direct_free(s):
-    """Прямые попадания на свободные активы без карт, при одном roll."""
-    p = s["players"][s["me"]]
-    cells = {}
-    for a in range(1, 7):
-        for b in range(1, 7):
-            if p["jail"] > 1 and a != b:
-                continue
-            if not p["jail"] and s["doubles"] == 2 and a == b:
-                continue
-            j = (p["pos"] + a + b) % len(BOARD)
-            if s["owners"][j] < 0 and BOARD[j].kind in ("lot", "station", "utility"):
-                cells[j] = cells.get(j, 0) + 1
-    return cells
-
-
 def offer_scenarios(s, lot, buyer, buyer_delta, seller_delta):
     """Разница «покупатель минус продавец» при передаче актива вместо отказа."""
     seller = s["owners"][lot]
@@ -74,30 +58,6 @@ def offer_scenarios(s, lot, buyer, buyer_delta, seller_delta):
     # При отказе покупатель заплатил бы продавцу. При согласии — наоборот.
     return dict(buyer=buyer, seller=seller, now=sale, buyer_lands=sale + 2 * before,
                 seller_lands=sale + 2 * after, buyer_avoids=before, seller_pays=after)
-
-
-def market_view(s, actions):
-    """Группы активов, доступные продавцы и наблюдения об их ценах."""
-    data = {}
-    me = s["me"]
-    cards = s.get("memory", {}).get("opponents", {})
-    for lot in actions.get("offer", {}).get("nominal_by_lot", {}):
-        tile = BOARD[lot]
-        seller = s["owners"][lot]
-        facts = cards.get(seller, {})
-        item = {"seller": seller}
-        if tile.kind in ("station", "utility"):
-            effect = network_change(s, lot, me)
-            item["net_one_visit_each"] = network_income(s, effect)
-            item.update(my_rate_after=effect["buyer"]["after"]["per_hit"],
-                        my_one_each_gain=effect["buyer"]["delta_one_each"],
-                        seller_one_each_change=effect["seller"]["delta_one_each"])
-            if tile.kind == "station" and "station_prices" in facts:
-                item["last_prices"] = facts["station_prices"]
-        if lot in facts.get("my_last_offers", {}):
-            item["my_previous"] = facts["my_last_offers"][lot]
-        data[lot] = item
-    return data
 
 
 def street_growth(s, buyer, lot, price):
@@ -122,69 +82,9 @@ def street_growth(s, buyer, lot, price):
                 rent_three_each={j: BOARD[j].rents[3] for j in group})
 
 
-def accept_terms(state):
-    """Эффект именно исполнимого accept, даже если проверяли иную цену."""
-    t = state["trade"]
-    i = t["lot"]
-    tile = BOARD[i]
-    principal = tile.mortgage if state["mortgaged"][i] else 0
-    interest = tile.interest if state["mortgaged"][i] else 0
-    seller = t["to"] == state["me"]
-    cash = state["players"][state["me"]]["cash"]
-    book = tile.price - principal - interest
-    result = dict(price=t["price"], cash_after=cash + t["price"] if seller else cash - t["price"] - interest,
-                  capital_delta=t["price"] - book if seller else book - t["price"] - interest)
-    result["buyer_gap_vs_reject"] = offer_scenarios(
-        state, i, t["from"], book - t["price"] - interest, t["price"] - book)
-    if seller:
-        growth = street_growth(state, t["from"], i, t["price"])
-        if growth:
-            result["street_growth"] = growth
-        gap = result.pop("buyer_gap_vs_reject")
-        # Ответ на входящую заявку показываем с точки зрения владельца.
-        result.update(owner_after=t["from"], my_rent_if_buyer_lands=0,
-                      i_pay_if_i_land=gap["seller_pays"],
-                      my_gap_change_if_i_land=-gap["seller_lands"])
-        # Участки той улицы, которую продают, перестают быть доступны для стройки.
-        sites = [j for j in state["build_sites"] if j not in GROUPS.get(tile.group, ())]
-        result["my_sites_with_sale_money"] = [j for j in sites if BOARD[j].build <= result["cash_after"]]
-        result["my_new_sites"] = [j for j in result["my_sites_with_sale_money"] if BOARD[j].build > cash]
-        result["rent_here_lost"] = gap["buyer_avoids"]
-    return result
-
-
-def can_resell(s, buyer=None, lot=None):
-    """Встречная цена относится к уже потраченной попытке."""
-    if buyer is not None and lot is not None:
-        if s.get("prior_sale_prices", {}).get(lot, {}).get(buyer) == 1 or s["players"][buyer]["cash"] < 1:
-            return False
+def can_resell(s):
+    """Остаётся ли у покупателя попытка продать участок в текущий ход?"""
     if s["phase"] == "roll":
         return s["trades_left"] >= 2
     return (s["phase"] == "reply" and s["active"] == s["me"] == s["trade"]["from"]
             and s["trades_left"] >= 1)
-
-
-def resale(s, purchase, buyer, price):
-    """Гипотеза из двух сделок. Вторая сторона не давала обязательства купить."""
-    me, lot = s["me"], purchase["lot"]
-    if not can_resell(s) or purchase["buyer"] != me:
-        raise ValueError("Для перепродажи нужны две сделки до броска, первая — покупка.")
-    if s["mortgaged"][lot]:
-        raise ValueError("Для перепродажи заложенного участка прежде нужно решить вопрос с банком.")
-    if (buyer is None or buyer in (me, purchase["seller"]) or not 0 <= buyer < len(s["players"])
-            or s["players"][buyer]["out"]):
-        raise ValueError("resell_to — номер третьего активного игрока.")
-    if price is None or not 1 <= price <= s["players"][buyer]["cash"]:
-        raise ValueError("resell_price должна быть в пределах денег конечного покупателя.")
-    if price >= s.get("prior_sale_prices", {}).get(lot, {}).get(buyer, price + 1):
-        raise ValueError("Повторная продажа тому же игроку в этот ход требует снижения цены.")
-    capital = {p["id"]: p["capital"] for p in s["players"] if not p["out"]}
-    capital[purchase["seller"]] += purchase["seller_capital_delta"]
-    capital[me] += price - purchase["price"]
-    capital[buyer] += BOARD[lot].price - price
-    return dict(resell_to=buyer, resell_price=price,
-                if_refused=dict(keep_lot=lot, cash=purchase["buyer_cash"],
-                                capital_delta=purchase["buyer_capital_delta"]),
-                if_accepted=dict(cash=purchase["buyer_cash"] + price, profit=price - purchase["price"],
-                                 capital_by_player=capital,
-                                 lead=capital[me] - max(n for pid, n in capital.items() if pid != me)))

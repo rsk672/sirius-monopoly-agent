@@ -1,10 +1,10 @@
 """Исполнитель решений: технические шаги локальны, стратегию выбирает агент."""
 
 from time import monotonic, sleep
-from bots.llm import agent, planner
+from bots.llm import agent, compact
 from bots.llm.decision_log import DecisionLog
 from bots.llm.memory import Memory
-from bots.llm.diagnostics import ModelError, log, safe_text, provider_diagnostic
+from bots.llm.diagnostics import ModelError, log, safe_text
 from bots.llm.state import forced_action, menu, snapshot
 
 
@@ -23,31 +23,24 @@ class LLMBot:
         *,
         max_requests=None,
         max_calls_per_decision=None,
-        memory_mode="strategy",
+        memory_mode="planner",
         style=None,
         reconsider_auctions=False,
         compact_policy=None,
     ):
         self.settings = agent.settings()
-        if compact_policy is None:
-            compact_policy = self.settings.get("LLM_COMPACT_POLICY") or None
-        if compact_policy is not None:
-            from bots.llm.compact import STYLES
-            if not isinstance(compact_policy, str) or compact_policy not in STYLES:
-                raise ValueError("Неизвестный compact_policy. Варианты: " + ", ".join(STYLES))
-            self.settings["COMPACT_POLICY"] = compact_policy
-            self.settings["COMPACT_CUSTOM_STYLE"] = style is not None
-            if style is None:
-                style = STYLES[compact_policy]
+        policy = self.settings["LLM_COMPACT_POLICY"] if compact_policy is None else compact_policy
+        if policy != "receipt":
+            raise ValueError("Поддерживается только compact_policy='receipt'.")
         retries = self.settings.get("LLM_DECISION_RETRIES", "0")
         if retries not in ("0", "1", "2"):
             raise ValueError("LLM_DECISION_RETRIES допускает 0, 1 или 2 повтора.")
         self.decision_retries = int(retries)
         if style is None:
-            style = self.settings.get("LLM_STYLE", "")
-        if not isinstance(style, str) or len(style) > 400:
+            style = self.settings.get("LLM_STYLE") or None
+        if style is not None and (not isinstance(style, str) or len(style) > 400):
             raise ValueError("Стиль игры должен быть строкой до 400 символов.")
-        self.style = safe_text(style.strip(), self.settings["OPENROUTER_API_KEY"])
+        self.style = None if style is None else safe_text(style.strip(), self.settings["OPENROUTER_API_KEY"])
         self.memory = Memory(memory_mode)
         self.feedback = None
         self.decision_log = DecisionLog(self.settings.get("LLM_LOG_DIR", "logs/llm"))
@@ -117,80 +110,40 @@ class LLMBot:
                 self.budget_exhaustions += 1
                 report["skipped"] = "Исчерпан бюджет партии."
                 return None
-            try:
-                state = snapshot(game)
-                if self.style:
-                    state["_style"] = self.style
-                    report["style"] = self.style
-                context = self.memory.context(game, self.feedback)
-                if context:
-                    state["memory"] = context
-                    report["memory"] = context
-                    if self.memory.samples:
-                        # Полный журнал нужен только инструментам. В запрос попадут сводки.
-                        state["_samples"] = tuple(self.memory.samples.values())
-                if game.phase == "auction" and self._cap is not None:
-                    state["previous_limit"] = report["previous_limit"] = self._cap
-                # Оставляем как минимум два запроса на команду, инструменты или исправление.
-                plan = None
-                if (not self.settings.get("COMPACT_POLICY") and self.memory.mode == "planner" and game.phase == "roll"
-                        and context["strategy"]["review"] and remaining >= 3
-                        and self.settings.get("OPENROUTER_API_KEY")):
-                    plan = planner.propose(state, options, self.settings, report)
-                    report["planning"] = plan
-                    remaining -= 1
-                    if plan:
-                        # Новая цель пока предварительная. Запомним только после допустимой команды.
-                        state["memory"] = {k: v for k, v in context.items() if k != "strategy"}
-                        state["memory"]["proposal"] = plan
-                result = agent.decide(
-                    state,
-                    options,
-                    list(game.trade_history),
-                    self.settings,
-                    self.use_tools,
-                    remaining,
-                    report,
-                )
-                if plan:
-                    report.setdefault("note", {}).update(plan)
-            except (ModelError, ValueError, TypeError, KeyError, RecursionError) as err:
-                report["retryable"] = (isinstance(err, ModelError)
-                                       and err.category in ("answer", "temporary"))
-                if (self.settings.get("COMPACT_POLICY") and isinstance(err, ModelError)
-                        and err.retry_after is not None):
-                    # Короткий Retry-After от OpenRouter. Лимиты партии и числа попыток сохраняются.
-                    report["retryable"] = True
-                    report["retry_after"] = err.retry_after
-                if report["requests"]:
-                    self.failed_requests += 1
-                # Не выводим текст ответа или исходный HTTP-запрос.
-                report["error"] = (
-                    str(err) if isinstance(err, ModelError) else "Неверный формат ответа модели."
-                )
-                tag = provider_diagnostic(getattr(err, "detail", ""))
-                log.warning(
-                    "Раунд %s · %s · %s/%s · %s: %s · %s · %s",
-                    game.round,
-                    game.phase,
-                    report["model"],
-                    report["provider"] or "авто",
-                    report.get("step", "настройки"),
-                    report["error"],
-                    tag,
-                    report.get("params", ""),
-                )
-                return None
-            if report.get("repaired_failures"):
-                log.info(
-                    "Раунд %s · %s: решение исправлено после %s",
-                    game.round,
-                    game.phase,
-                    report["repair_reason"],
-                )
+            state = snapshot(game)
+            if self.style is not None:
+                state["_style"] = self.style
+            report["style"] = self.style if self.style is not None else compact.DEFAULT_STYLE
+            context = self.memory.context(game, self.feedback)
+            if context:
+                state["memory"] = context
+                report["memory"] = context
+                if self.memory.samples:
+                    # Полный журнал нужен только инструментам. В запрос попадут сводки.
+                    state["_samples"] = tuple(self.memory.samples.values())
+            if game.phase == "auction" and self._cap is not None:
+                report["previous_limit"] = self._cap
+            result = agent.decide(
+                state, options, game.trade_history, self.settings, self.use_tools, remaining, report
+            )
             report["model_action"] = result
             self.model_decisions += 1
             return result
+        except (ModelError, ValueError, TypeError, KeyError, RecursionError) as err:
+            report["retryable"] = (isinstance(err, ModelError)
+                                   and err.category in ("answer", "temporary"))
+            if isinstance(err, ModelError) and err.retry_after is not None:
+                # Короткий Retry-After от OpenRouter. Лимиты партии и числа попыток сохраняются.
+                report["retryable"] = True
+                report["retry_after"] = err.retry_after
+            if report["requests"]:
+                self.failed_requests += 1
+            # Не выводим текст ответа или исходный HTTP-запрос.
+            report["error"] = (
+                str(err) if isinstance(err, ModelError) else "Неверный формат ответа модели."
+            )
+            log.warning("Раунд %s · %s · %s · %s", game.round, game.phase, report["model"], report["error"])
+            return None
         finally:
             self.failed_requests += report.get("repaired_failures", 0)
             self.requests_used += report["requests"]
@@ -254,7 +207,5 @@ class LLMBot:
         if report.get("model_action"):
             self.feedback = None
             self.memory.remember(game, action, report.get("note", {}))
-        if report.get("model_action") or game.phase != "auction":
-            self.memory.record(game, report.get("model_action", action))
         self.decision_log.write(game, report, action)
         return action

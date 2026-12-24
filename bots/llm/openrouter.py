@@ -1,14 +1,9 @@
 """Запросы к OpenRouter через официальный Python SDK OpenAI."""
 
 import json
-import sys
 from contextlib import contextmanager
 
 from bots.llm.diagnostics import ModelError, api_error, log, network_error, safe_text, timeout_error
-
-
-class EmptyCompletion(ModelError):
-    """Провайдер сообщил stop, но не прислал ни команды, ни вызова инструмента."""
 
 
 @contextmanager
@@ -29,7 +24,6 @@ def open_client(settings):
         package = error.name if error.name in ("openai", "httpx") else "openai или httpx"
         raise ModelError(
             f"Не удалось импортировать {package}. Проверь зависимости из requirements.txt.",
-            f"Python {sys.executable} · {type(error).__name__}",
         ) from error
 
     # Поддерживаем и старый полный адрес из .env. SDK сам добавляет путь метода.
@@ -83,17 +77,6 @@ def groq_structured(settings):
     )
 
 
-def supports_schema(settings):
-    if settings.get("COMPACT_POLICY"):
-        return True
-    model = settings["OPENROUTER_MODEL"]
-    if model == "google/gemma-4-26b-a4b-it" and settings["OPENROUTER_PROVIDER"].lower() == "darkbloom/int4":
-        return True
-    deepinfra = settings["OPENROUTER_PROVIDER"].lower() == "deepinfra/bf16"
-    return (groq_structured(settings) or model == "mistralai/mistral-5-nano"
-            or (deepinfra and model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b")))
-
-
 def explain(settings):
     return (settings.get("LLM_LOG_DIR", "").lower() != "off"
             and settings.get("LLM_EXPLAIN", "true").lower() in ("1", "true", "yes"))
@@ -115,7 +98,7 @@ def _provider_info(choice, entry, secret):
                 return
 
 
-def chat(client, messages, settings, tools, report, *, response_schema=None, plain=False):
+def chat(client, messages, settings, queries, report, *, response_schema):
     model = settings["OPENROUTER_MODEL"]
     provider = settings["OPENROUTER_PROVIDER"]
     groq_oss = groq_structured(settings)
@@ -132,7 +115,7 @@ def chat(client, messages, settings, tools, report, *, response_schema=None, pla
     if provider:
         extra["provider"] = {"only": [provider], "allow_fallbacks": False}
     effort = "off"
-    if settings.get("COMPACT_POLICY") and model == "deepseek/deepseek-v4.1-flash-1214":
+    if model == "deepseek/deepseek-v4.1-flash-1214":
         if provider == "primalabs/mxfp4":
             # Не переходить на более дорогой тариф при изменении цены.
             extra["provider"]["max_price"] = {"prompt": 0.034, "completion": 0.16}
@@ -143,49 +126,22 @@ def chat(client, messages, settings, tools, report, *, response_schema=None, pla
             raise ModelError("OPENROUTER_REASONING_EFFORT допускает low, medium или high.")
         extra["reasoning"] = {"effort": effort, "exclude": not explain(settings)}
 
-    options = {}
-    if not tools and not plain and supports_schema(settings) and response_schema is not None:
-        options["response_format"] = {
-            "type": "json_schema",
-            "json_schema": {"name": "game_decision", "strict": True, "schema": response_schema},
-        }
-    elif not tools and not plain and not groq_oss:
-        options["response_format"] = {"type": "json_object"}
-    if tools:
-        options["tools"] = tools
-        options["tool_choice"] = "none" if report.get("final_only") else "auto"
-    report["params"] = (
-        f"response_format={options.get('response_format', {}).get('type', 'off')} "
-        f"reasoning={effort} tools={bool(tools)} max_tokens={max_tokens}"
-    )
+    # Ход и запрос расчёта используют одну и ту же JSON-схему.
+    response_format = {
+        "type": "json_schema",
+        "json_schema": {"name": "game_decision", "strict": True, "schema": response_schema},
+    }
     report["requests"] += 1
-    entry = dict(request=report["requests"], tools_enabled=bool(tools), effort=effort,
-                 format=options.get("response_format", {}).get("type", "text"),
-                 provider_summary=None)
+    entry = dict(request=report["requests"], tools_enabled=bool(queries), effort=effort,
+                 format="json_schema", provider_summary=None)
     report.setdefault("calls", []).append(entry)
-    # Translate individual HTTP failures here so a bounded repair does not close the client.
-    from openai import APIStatusError
-
-    try:
-        response = client.chat.completions.create(
-            model=model,
-            messages=messages,
-            max_tokens=max_tokens,
-            extra_body=extra,
-            **options,
-        )
-    except APIStatusError as error:
-        problem = error.body if isinstance(error.body, dict) else {}
-        raise api_error(
-            problem, error.status_code, error.response.headers.get("retry-after")
-        ) from error
+    response = client.chat.completions.create(
+        model=model, messages=messages, max_tokens=max_tokens,
+        extra_body=extra, response_format=response_format,
+    )
     if not hasattr(response, "choices"):
         raise ModelError("Сервер вернул не JSON. Проверь OPENROUTER_URL и прокси.")
-    _record_usage(response.usage, report)
-    for key in ("prompt_tokens", "completion_tokens", "cost"):
-        value = getattr(response.usage, key, None)
-        if type(value) in (int, float):
-            entry[key] = value
+    _record_usage(response.usage, report, entry)
     if getattr(response, "error", None):
         raise api_error(response.error)
     if (
@@ -207,12 +163,13 @@ def chat(client, messages, settings, tools, report, *, response_schema=None, pla
     return _message(choice, max_tokens, report)
 
 
-def _record_usage(usage, report):
+def _record_usage(usage, report, entry):
     if not hasattr(usage, "total_tokens"):
         return
     for field in ("prompt_tokens", "completion_tokens", "cost"):
         value = getattr(usage, field, None)
-        if isinstance(value, (int, float)):
+        if type(value) in (int, float):
+            entry[field] = value
             report[field] = report.get(field, 0) + value
     internal = getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None)
     if type(internal) is int:
@@ -246,19 +203,12 @@ def _message(choice, max_tokens, report):
     if message.refusal:
         raise ModelError("Модель отказалась выполнить запрос.")
 
-    # Сохраняем также нестандартные поля OpenRouter для продолжения после инструмента.
-    result = message.model_dump(exclude_unset=True, warnings=False)
-    result.pop("refusal", None)
-    content = result.get("content")
+    content = message.content
     if isinstance(content, list) and all(
         isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
         for part in content
     ):
         content = "".join(part["text"] for part in content)
-        result["content"] = content
-    empty = content is None or (isinstance(content, str) and not content.strip())
-    if empty and not message.tool_calls:
-        detail = f"finish_reason={finish}" if isinstance(finish, str) else ""
-        error = EmptyCompletion if finish == "stop" else ModelError
-        raise error("Пустой ответ модели (message.content).", detail)
-    return result
+    if not isinstance(content, str) or not content.strip():
+        raise ModelError("Пустой ответ модели (message.content).", category="answer")
+    return {"content": content}

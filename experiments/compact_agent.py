@@ -13,7 +13,7 @@ import engine
 import tournament
 from bots import math_bot
 from bots.bots import BotConfig
-from bots.llm import agent, compact, state
+from bots.llm import agent, state
 
 MODEL = "deepseek/deepseek-v4.1-flash-1214"
 PROVIDER = "primalabs/mxfp4"
@@ -21,7 +21,7 @@ PROVIDER = "primalabs/mxfp4"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--policy", choices=compact.STYLES, default="campaign")
+    parser.add_argument("--policy", choices=["receipt"], default="receipt")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
         "--order",
@@ -70,15 +70,8 @@ def main():
         server = Path(__file__).resolve().parents[1] / "play.py"
         os.execv(sys.executable, [sys.executable, str(server), "--port", str(args.port)])
     engine.ROUND_LIMIT = math_bot.ROUND_LIMIT = state.ROUND_LIMIT = 100
-    params = dict(
-        compact_policy=args.policy,
-        memory_mode="planner",
-        use_tools=True,
-        max_requests=1400,
-        max_calls_per_decision=3,
-    )
     bots = [
-        BotConfig(name, "llm", params) if name == "candidate" else BotConfig(name, name, {})
+        BotConfig(name, "llm" if name == "candidate" else name, {})
         for name in order
     ]
     result = tournament.play_game(bots, seed=args.seed)

@@ -28,7 +28,6 @@ class DecisionLog:
             "cash": game.actor.cash,
             "source": source,
             "status": "failed" if action is None else "selected",
-            "fallback": False,  # Совместимость с предыдущими выгрузками.
             "available_tools": report.get("available_tools", []),
             "tool_calls": [
                 {"request": call.get("request"), "name": call["tool"],
@@ -38,12 +37,11 @@ class DecisionLog:
             "action": action,
         }
         # Только проверенные поля. Не копируем настройки, сообщения модели и заголовки API.
-        for key in ("requests", "requests_used", "attempt", "repair_reason", "short_retry", "error", "skipped",
+        for key in ("requests", "requests_used", "attempt", "repair_reason", "error", "skipped",
                     "model", "provider", "style", "cost", "prompt_tokens", "completion_tokens", "ms",
                     "reasoning_tokens", "token_limit",
-                    "model_action", "previous_offer_by_lot", "exceptions_lot_buyer_max",
-                    "rejected_tool", "previous_limit",
-                    "memory", "note", "planning", "feedback", "explanation", "context", "calls", "issues"):
+                    "model_action", "previous_limit",
+                    "memory", "note", "feedback", "explanation", "context", "calls"):
             if key in report:
                 row[key] = report[key]
         if game.phase == "reply":

@@ -40,7 +40,8 @@ class DecisionLog:
                     "model", "provider", "cost", "prompt_tokens", "completion_tokens", "ms",
                     "reasoning_tokens", "token_limit",
                     "model_action", "previous_offer_by_lot", "exceptions_lot_buyer_max",
-                    "rejected_tool", "blocked_fallback_trade", "sale_check", "building_hint", "opening_cap",
+                    "rejected_tool", "blocked_fallback_trade", "sale_check", "reserve", "auto_check", "building_hint", "opening_cap",
+                    "comparison_skipped", "street_targets", "funding_sale",
                     "memory", "note", "feedback"):
             if key in report:
                 row[key] = report[key]

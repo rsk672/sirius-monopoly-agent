@@ -5,7 +5,7 @@ from bots.experienced_bot import ExperiencedBot
 from bots.llm import agent
 from bots.llm.decision_log import DecisionLog
 from bots.llm.memory import Memory
-from bots.llm.tools import evaluate_trade, opening_limit
+from bots.llm.tools import cash_reserve, evaluate_trade, opening_limit
 from bots.llm.diagnostics import ModelError, log, safe_text, provider_diagnostic
 from bots.llm.state import forced_action, menu, resolve, snapshot
 
@@ -32,6 +32,7 @@ class LLMBot:
     ):
         self.settings = agent.settings()
         self.memory = Memory(memory_mode)
+        self._last_comparison = None
         self.feedback = None
         self.decision_log = DecisionLog(self.settings.get("LLM_LOG_DIR", "logs/llm"))
         for v in (reconsider_auctions, llm_debt, llm_redeem):
@@ -69,6 +70,7 @@ class LLMBot:
         self._reconsidered = False
 
     def start_game(self, game, player):
+        self._last_comparison = None
         self.memory = Memory(self.memory.mode)
         self.feedback = None
 
@@ -119,6 +121,7 @@ class LLMBot:
                     self.use_tools,
                     remaining,
                     report,
+                    self._last_comparison,
                 )
             except (ModelError, ValueError, TypeError, KeyError, RecursionError) as err:
                 if report["requests"]:
@@ -151,6 +154,8 @@ class LLMBot:
             self.model_decisions += 1
             return result
         finally:
+            if "last_comparison" in report:
+                self._last_comparison = report.pop("last_comparison")
             self.failed_requests += report.get("repaired_failures", 0)
             self.requests_used += report["requests"]
             self.tool_calls += report["tool_calls"]
@@ -264,8 +269,8 @@ class LLMBot:
             )
         if phase == "roll" and not self.llm_redeem and "redeem" in game.actions():
             b, p = self.fallback_bot, game.actor
-            cash = b._reserve(game, p)
-            lot = b._pick_redeem(game, p, min(cash, 50), complete_only=True)
+            cash = cash_reserve(snapshot(game))
+            lot = b._pick_redeem(game, p, cash, complete_only=True)
             # Не тратим деньги на одиночный участок перед возможной стройкой.
             if lot is None and "build" not in game.actions():
                 lot = b._pick_redeem(game, p, cash, complete_only=False)

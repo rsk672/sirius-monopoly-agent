@@ -7,7 +7,7 @@ from copy import deepcopy
 from engine import BOARD, GROUPS, Game, Player
 from bots.llm.prompts import instructions
 from bots.llm.state import menu, public_actions, public_view, resolve, snapshot
-from bots.llm.tools import building_hint, run, schemas
+from bots.llm.tools import building_hint, cash_reserve, funding_sale, run, schemas, street_targets
 
 
 class StateTests(unittest.TestCase):
@@ -233,6 +233,73 @@ class ToolTests(unittest.TestCase):
                        dict(type="build", lot=18)):
             self.assertTrue(g.apply(action))
         self.assertEqual(facts["buyer_cash_after_first_house"], g.actor.cash)
+
+    def test_reserve_anticipates_expensive_street_two_rolls_away(self):
+        g = Game([Player(0, "A"), Player(1, "B")])
+        g.actor.pos = 11
+        g.owners[26] = g.owners[27] = g.owners[29] = 1
+        self.assertEqual(cash_reserve(snapshot(g)), 150)
+        for lot in (26, 27, 29):
+            g.levels[lot] = 4
+        self.assertGreater(cash_reserve(snapshot(g)), 300)
+        state = snapshot(g)
+        state["round"] = state["limit"]
+        self.assertEqual(cash_reserve(state), 150)
+
+    def test_trade_budget_refusal_and_mortgage(self):
+        g = Game([Player(0, "A"), Player(1, "B")])
+        g.actor.pos = 11
+        g.actor.cash = 400
+        g.owners[1], g.owners[3] = 0, 1
+        g.mortgaged[3] = True
+        self.assertTrue(g.apply(dict(type="offer", lot=3, price=60)))
+        self.assertTrue(g.apply(dict(type="reject")))
+        s, opts = snapshot(g), menu(g)
+        target, = street_targets(s, opts)
+        self.assertEqual(target, dict(lot=3, suggested_bid=66, max_with_house=167))
+        deal = run("evaluate_trade", dict(lot=3, price=167), s, opts, [])
+        self.assertEqual(deal["buyer_free_after_house"], 0)
+        self.assertEqual(s, snapshot(g))
+
+    def test_funding_keeps_target_and_avoids_giving_a_monopoly(self):
+        g = Game([Player(i, str(i)) for i in range(3)])
+        g.actor.pos = 11
+        g.actor.cash = 220
+        g.owners[1], g.owners[3] = 0, 1
+        g.owners[6], g.owners[8], g.owners[9] = 0, 1, 1
+        s, opts = snapshot(g), menu(g)
+        target, = street_targets(s, opts)
+        self.assertEqual(target["shortfall"], 40)
+        self.assertEqual(funding_sale(s, opts, target), dict(lot=6, buyer=2, price=100))
+        s["trades_left"] = 1
+        self.assertIsNone(funding_sale(s, opts, target))
+
+    def test_house_hint_changes_with_opponent_position(self):
+        g = Game([Player(0, "A"), Player(1, "B")])
+        g.owners[16] = g.owners[18] = g.owners[19] = 0
+        for pos, lot, gain in [(9, 16, 7), (12, 19, 8)]:
+            g.players[1].pos = pos
+            hint = building_hint(snapshot(g), menu(g))
+            self.assertEqual((hint["lot"], hint["expected_gain"]), (lot, gain))
+
+    def test_reserve_covers_common_losses_and_discounts_only_backed_rare_loss(self):
+        g = Game([Player(0, "A"), Player(1, "B")])
+        g.actor.pos = 11
+        self.assertEqual(cash_reserve(snapshot(g)), 150)
+        g.owners[37] = g.owners[39] = 1
+        g.levels[37] = g.levels[39] = 3
+        g.actor.pos = 27  # На №39 ведёт только 6+6.
+        self.assertEqual(cash_reserve(snapshot(g)), 1400)
+        g.owners[19] = 0
+        self.assertEqual(cash_reserve(snapshot(g)), 1350)
+        g.mortgaged[19] = True
+        self.assertEqual(cash_reserve(snapshot(g)), 1400)
+        g.mortgaged[19] = False
+        g.owners[16] = g.owners[18] = 0
+        self.assertEqual(cash_reserve(snapshot(g)), 1400)
+        g.owners[16] = g.owners[18] = -1
+        g.actor.pos = 32  # Сумма 7 выпадает в шести исходах.
+        self.assertEqual(cash_reserve(snapshot(g)), 1400)
 
     def test_compare_buildings_uses_opponent_positions_without_prescribing_a_move(self):
         g = Game([Player(0, "A"), Player(1, "B")])

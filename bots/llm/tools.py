@@ -2,7 +2,7 @@
 
 import json
 from engine import BOARD, GROUPS, STATIONS, UTILITIES
-from bots.llm.state import first_house_budget, resolve, sale_minimum, two_lot_options
+from bots.llm.state import completes_street, first_house_budget, resolve, sale_minimum, two_lot_options
 
 
 def _rent(s, i, dice):
@@ -19,7 +19,7 @@ def _rent(s, i, dice):
     return t.base
 
 
-def _risk(s, cash):
+def _payments(s):
     p = s["players"][s["me"]]
     needs = []
     for a in range(1, 7):
@@ -38,6 +38,11 @@ def _risk(s, cash):
                 else (_rent(s, i, a + b) if s["owners"][i] != p["id"] else 0)
             )
             needs.append(max(fee, fee + due - (200 if pos >= len(BOARD) else 0)))
+    return needs
+
+
+def _risk(s, cash):
+    needs = _payments(s)
     return {"insufficient_out_of_36": sum(x > cash for x in needs), "max_needed": max(needs)}
 
 
@@ -45,9 +50,48 @@ MIN_CASH_RESERVE = 150
 OPENING_PERCENT = 50
 
 
+def _future_rent_buffer(s):
+    """Средняя часть крупной ренты сверх подушки на втором броске, без карт и сделок."""
+    p = s["players"][s["me"]]
+    if s["round"] == s["limit"] or p["jail"]:
+        return 0
+    # Число способов набрать 2..12. Пропускаем траектории с отправкой в тюрьму.
+    weights = (1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1)
+    doubles = s["doubles"] if p["id"] == s["active"] else 0
+    total = 0
+    for distance in range(4, 25):
+        pos = p["pos"] + distance
+        lot = pos % len(BOARD)
+        if BOARD[lot].kind != "lot" or s["owners"][lot] == p["id"]:
+            continue
+        excess = _rent(s, lot, 0) - MIN_CASH_RESERVE - (200 if pos >= len(BOARD) else 0)
+        if excess <= 0:
+            continue
+        for first in range(max(2, distance - 12), min(12, distance - 2) + 1):
+            if BOARD[(p["pos"] + first) % len(BOARD)].kind == "go_to_jail":
+                continue
+            second = distance - first
+            ways = weights[first - 2] * weights[second - 2]
+            if doubles == 2 and first % 2 == 0:
+                ways -= weights[second - 2]
+            elif doubles == 1 and first % 2 == second % 2 == 0:
+                ways -= 1
+            total += ways * excess
+    return (total + 1295) // 1296
+
+
 def cash_reserve(s):
-    """На ближайший бросок без карт и повторных ходов, минимум 150."""
-    return max(MIN_CASH_RESERVE, _risk(s, 0)["max_needed"])
+    """Покрываем 35 исходов из 36. Для редкого пика учитываем залог вне полных групп."""
+    needs = sorted(_payments(s))
+    me = s["me"]
+    collateral = sum(
+        BOARD[i].mortgage for i, owner in enumerate(s["owners"])
+        if owner == me and not s["mortgaged"][i] and BOARD[i].mortgage
+        and not _completes(s, me, i)
+    )
+    # Сохраняем базовую подушку плюс средний платёж. Не тратим весь залог на один риск.
+    buffer = MIN_CASH_RESERVE + (sum(needs) + 35) // 36 + _future_rent_buffer(s)
+    return max(buffer, needs[-2], needs[-1] - collateral // 2)
 
 
 def opening_limit(s):
@@ -139,6 +183,25 @@ def _completes(s, player, lot):
     return all(s["owners"][j] == player for j in _group(lot) if j != lot)
 
 
+def purchase_view(s):
+    """Фиксированная цена. Для сравнения с торгами нужны группа и бюджеты участников."""
+    me = s["me"]
+    player = s["players"][me]
+    lot = player["pos"]
+    tile = BOARD[lot]
+    view = dict(phase="buy", me=me, round=s["round"], limit=s["limit"],
+                lot=lot, kind=tile.kind, nominal=tile.price, cash=player["cash"],
+                cash_after=player["cash"] - tile.price,
+                group_owners={i: s["owners"][i] for i in _group(lot) if i != lot},
+                rivals_cash={p["id"]: p["cash"] for p in s["players"] if p["id"] != me and not p["out"]})
+    if tile.kind == "lot":
+        view.update(house_cost=tile.build, houses=s["stock"]["houses"],
+                    mortgaged=[i for i in _group(lot) if s["mortgaged"][i]])
+    if s.get("memory", {}).get("plan"):
+        view["plan"] = s["memory"]["plan"]
+    return view
+
+
 def evaluate_purchase(s, options, price):
     me = s["me"]
     if s["phase"] == "auction":
@@ -206,6 +269,60 @@ def _chain(s, options, lot, price, next_lot, next_price):
                 lead_after=capital[me]-rival)
 
 
+def street_targets(s, options):
+    """Бюджет на последнюю покупку. Согласие продавца не предполагается."""
+    me = s["me"]
+    cash = s["players"][me]["cash"]
+    targets = []
+    if not s["stock"]["houses"]:
+        return targets
+    for lot, (low, high) in options.get("offer", {}).get("price_by_lot", {}).items():
+        if not completes_street(s, me, lot):
+            continue
+        after = dict(s, owners=s["owners"].copy())
+        after["owners"][lot] = me
+        budget = cash - cash_reserve(after) - first_house_budget(s, lot, 0)
+        nominal = BOARD[lot].price
+        # После отказа не повторяем торг с шагом в один доллар.
+        bid = max(nominal, low - 1 + max(1, nominal // 10))
+        cap = max(0, min(high, budget))
+        target = dict(lot=lot, max_with_house=cap)
+        if bid <= cap:
+            target["suggested_bid"] = bid
+        else:
+            target["shortfall"] = bid - budget
+        targets.append(target)
+    return sorted(targets, key=lambda x: x.get("shortfall", 0))
+
+
+def funding_sale(s, options, target):
+    """Один одиночный участок, продажа которого покрывает нехватку без новой монополии."""
+    if s["trades_left"] < 2:
+        return None
+    me = s["me"]
+    closing = target["lot"]
+    candidates = []
+    for lot, limits in options.get("sell", {}).get("max_price_by_lot_then_buyer", {}).items():
+        group = _group(lot)
+        if closing in group or any(s["owners"][i] == me for i in group if i != lot):
+            continue
+        for buyer, high in limits.items():
+            price = sale_minimum(s, buyer, lot)
+            if not target["shortfall"] <= price <= high or _completes(s, buyer, lot):
+                continue
+            # Проданный участок может стать источником новой ренты и перестаёт быть залогом.
+            after = dict(s, owners=s["owners"].copy())
+            after["owners"][closing] = me
+            before = cash_reserve(after)
+            after["owners"][lot] = buyer
+            if price - target["shortfall"] < cash_reserve(after) - before:
+                continue
+            candidates.append((price, s["players"][buyer]["capital"], lot, buyer))
+    if candidates:
+        price, _, lot, buyer = min(candidates)
+        return dict(lot=lot, buyer=buyer, price=price)
+
+
 def evaluate_trade(s, options, history, price, lot=None, player=None, next_lot=None, next_price=None):
     """Различаем чью-то оферту, собственную продажу и ответ покупателя."""
     me = s["me"]
@@ -262,7 +379,9 @@ def evaluate_trade(s, options, history, price, lot=None, player=None, next_lot=N
     if me == seller:
         result["min_sale_price"] = sale_minimum(s, buyer, lot)
     if complete and t.kind == "lot":
-        result["buyer_cash_after_first_house"] = s["players"][buyer]["cash"] - first_house_budget(s, lot, price)
+        left = s["players"][buyer]["cash"] - first_house_budget(s, lot, price)
+        result["buyer_cash_after_first_house"] = left
+        result["buyer_free_after_house"] = left - cash_reserve(dict(after, me=buyer))
     return result
 
 
@@ -271,7 +390,8 @@ def _building_costs(s, options):
     for lot in options["build"]["lots"]:
         t = BOARD[lot]
         gain = t.rents[s["levels"][lot] + 1] - s["rent"][lot]
-        result.append(dict(lot=lot, cost=t.build, rent_gain=gain,
+        result.append(dict(lot=lot, level_after=s["levels"][lot] + 1, cost=t.build, rent_gain=gain,
+                           resale_loss=t.build - t.build // 2,
                            visits_to_pay_back=(t.build + gain - 1) // gain if gain > 0 else None,
                            cash_after=s["players"][s["me"]]["cash"] - t.build))
     return result
@@ -294,21 +414,108 @@ def compare_buildings(s, options):
                 for a in range(1, 7) for b in range(1, 7)
             )
         choice["hits_out_of_36"] = hits
+        choice["expected_gain"] = round(choice["rent_gain"] * sum(hits.values()) / 36, 2)
     return choices
 
 
-def building_hint(s, options):
+def building_hint(s, options, comparison=None):
     """Один вариант для первого запроса. Решение остаётся за моделью."""
     reserve = cash_reserve(s)
     if s["round"] == s["limit"]:
         # Окупаемость за много ходов больше не показатель. Важны ближайшие броски.
         return {"reserve": reserve}
-    choices = [c for c in _building_costs(s, options)
+    if comparison is None:
+        comparison = compare_buildings(s, options)
+    choices = [c for c in comparison
                if c["cash_after"] >= reserve and c["rent_gain"] > 0]
     if not choices:
         return {"reserve": reserve}
-    best = max(choices, key=lambda c: c["rent_gain"] / c["cost"])
-    return {"reserve": reserve, **best}
+    # При равной ближайшей выгоде предпочитаем больший прирост ренты за единицу цены.
+    best = max(choices, key=lambda c: (c["expected_gain"] / c["cost"], c["rent_gain"] / c["cost"]))
+    return dict(reserve=reserve, **{k: v for k, v in best.items() if k != "hits_out_of_36"})
+
+
+def previous_offer(s, history):
+    """Предыдущее предложение того же покупателя по тому же участку в этом раунде."""
+    trade = s["trade"]
+    if s.get("memory", {}).get("mode", "off") == "off" or trade["to"] != s["me"]:
+        return None
+    # Последнее событие в истории движка — текущая оферта.
+    counter = None
+    for event in reversed(history[:-1]):
+        if event["round"] != s["round"]:
+            break
+        if event["lot"] != trade["lot"]:
+            continue
+        if event["type"] == "accept":
+            break
+        if (event["buyer"], event["seller"]) != (trade["from"], trade["to"]):
+            continue
+        if event["type"] == "counter":
+            counter = event["price"]
+        elif event["type"] == "offer":
+            return dict(previous_offer=event["price"], rejected_counter=counter,
+                        difference=trade["price"] - event["price"])
+    return None
+
+
+def _counter_prices(facts, bounds, previous):
+    """Примеры в допустимом диапазоне. Модель может назвать свою цену."""
+    low, high = bounds
+    low = max(low, facts["min_sale_price"])
+    rejected = previous and previous["rejected_counter"]
+    if rejected:
+        high = min(high, rejected - 1)
+    if low > high:
+        return []
+    nominal = facts["nominal"]
+    prices = {min(high, target) for target in (nominal, nominal * 3 // 2, nominal * 2)
+              if target >= low}
+    if facts["min_sale_price"] == low:
+        prices.add(low)
+    if rejected or not prices:
+        prices.add((low + high) // 2)
+    return sorted(prices)
+
+
+def preview(s, options, history, reserve, previous=None):
+    """Автоматические проверки известных вариантов. Альтернативные цены выбирает модель."""
+    if "build" in options:
+        return "compare_buildings", compare_buildings(s, options)
+    if "buy" in options or "limit" in options:
+        player = s["players"][s["me"]]
+        if "limit" in options:
+            low, high = options["limit"]["amount"]
+            price = max(low, min(high, player["cash"] - reserve, BOARD[s["auction"]["lot"]].price))
+        else:
+            price = BOARD[player["pos"]].price
+        facts = evaluate_purchase(s, options, price)
+        keys = ("price", "cash_after", "completes_set", "blocks_players", "cash_after_first_house")
+        brief = {k: facts[k] for k in keys if k in facts}
+        if "minimum_bid" in facts:
+            brief["minimum_bid"] = facts["minimum_bid"]
+        name = "evaluate_purchase"
+    elif "accept" in options:
+        facts = evaluate_trade(s, options, history, s["trade"]["price"])
+        role = facts["my_role"]
+        brief = dict(price=facts["price"], cash_after=facts[role + "_cash"],
+                     capital_delta=facts[role + "_capital_delta"],
+                     buyer_can_build=facts["buyer_can_build_in_group"])
+        if "buyer_cash_after_first_house" in facts:
+            brief["buyer_cash_after_first_house"] = facts["buyer_cash_after_first_house"]
+            brief["buyer_free_after_house"] = facts["buyer_free_after_house"]
+        if "counter" in options:
+            alternatives = []
+            for price in _counter_prices(facts, options["counter"]["price"], previous):
+                alt = evaluate_trade(s, options, history, price)
+                alternatives.append(dict(price=price, capital_delta=alt["seller_capital_delta"],
+                                         buyer_can_build=alt["buyer_can_build_in_group"]))
+            brief["counters"] = alternatives
+        name = "evaluate_trade"
+    else:
+        return None, None
+    brief.update(facts["next_roll_without_cards"])
+    return name, brief
 
 
 def run(name, args, s, options, history):

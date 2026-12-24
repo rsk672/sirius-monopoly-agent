@@ -10,6 +10,7 @@ import httpx
 from engine import BOARD, Game, Player
 from bots.bots import BotConfig, bot_step
 from bots.llm.tools import run, schemas
+from bots.llm.prompts import SYSTEM_PROMPT
 from bots.llm.state import snapshot, menu
 
 
@@ -233,7 +234,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(self.payloads[0]["tool_choice"], "auto")
 
     def test_buyer_sees_cash_risk_and_building_rights_for_same_price(self):
-        # Ответы модели заданы в тесте. Проверяем, какие данные реально попадают во второй запрос.
+        # Ответы модели заданы в тесте. Проверяем расчёты в первом запросе.
         for cash, complete, expected_risk, action in [(350, False, 11, "reject"), (1000, True, 0, "accept")]:
             with self.subTest(cash=cash):
                 g = self.game(use_tools=True)
@@ -244,21 +245,17 @@ class ContractTests(unittest.TestCase):
                 g.owners[34] = g.owners[39] = 1
                 g.active = 1
                 self.assertTrue(g.apply(dict(type="sell", lot=34, buyer=0, price=320)))
-                self.remaining.append({"tool_calls": [
-                    dict(id="trade", type="function", function=dict(name="evaluate_trade",
-                                                                    arguments='{"price":320}'))
-                ]})
                 self.choice(action)
                 self.assertEqual(bot_step(g), {"type": action})
-                first, final = self.payloads[-2:]
-                self.assertIn("evaluate_trade(price)", first["messages"][0]["content"])
-                self.assertNotIn("tools", final)
-                self.assertIn("insufficient_out_of_36", final["messages"][0]["content"])
-                facts = json.loads(final["messages"][-2]["content"])["tool_results"][0]["result"]
-                self.assertEqual(facts["my_role"], "buyer")
-                self.assertEqual(facts["buyer_cash"], cash - 320)
-                self.assertEqual(facts["buyer_can_build_in_group"], complete)
-                self.assertEqual(facts["next_roll_without_cards"]["insufficient_out_of_36"], expected_risk)
+                first = self.payloads[-1]
+                self.assertNotIn("tools", first)
+                state = json.loads(first["messages"][1]["content"])["state"]
+                facts = state["auto_check"]["evaluate_trade"]
+                self.assertEqual(facts["cash_after"], cash - 320)
+                self.assertEqual(facts["buyer_can_build"], complete)
+                self.assertEqual(facts["insufficient_out_of_36"], expected_risk)
+                self.assertNotIn("counters", facts)
+                self.assertEqual(self.s.requests_used, 1)
 
     def test_auction_tool_evaluates_ceiling_before_first_bid(self):
         g = self.game(use_tools=True)
@@ -340,7 +337,7 @@ class ContractTests(unittest.TestCase):
         self.choice("counter", price=90)
         self.assertEqual(bot_step(g), {"type": "counter", "price": 90})
 
-    def test_trade_then_build_uses_fresh_positions_and_each_tool_is_optional(self):
+    def test_trade_then_build_compares_fresh_positions_on_demand(self):
         g = self.game(use_tools=True)
         g.owners[16] = g.owners[18] = 0
         g.owners[19] = 1
@@ -358,7 +355,8 @@ class ContractTests(unittest.TestCase):
         ]})
         self.choice("build", lot=16)
         self.assertEqual(bot_step(g)["type"], "build")
-        before, price, after, houses = self.payloads
+        before, price, after, final = self.payloads
+        self.assertTrue(after["messages"][0]["content"].startswith(SYSTEM_PROMPT))
         before_view = json.loads(before["messages"][1]["content"])["state"]
         after_view = json.loads(after["messages"][1]["content"])["state"]
         self.assertEqual(before_view["race"]["i_need"][0]["with_house"], 300)
@@ -366,10 +364,78 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(after_view["players"][0]["cash"], 330)
         estimate = json.loads(price["messages"][-2]["content"])["tool_results"][0]["result"]
         self.assertEqual(estimate["buyer_cash_after_first_house"], g.actor.cash)
+        self.assertEqual({t["function"]["name"] for t in after["tools"]}, {"compare_buildings", "evaluate_trade"})
+        build = json.loads(after["messages"][1]["content"])["actions"]["build"]
+        self.assertEqual(build["expected_gain_by_lot"], {"16": 7, "18": 4.67, "19": 4})
         self.assertNotIn("hits_out_of_36", str(after["messages"]))
-        choices = json.loads(houses["messages"][-2]["content"])["tool_results"][0]["result"]
+        self.assertNotIn("tools", final)
+        choices = json.loads(final["messages"][1]["content"])["tool_results"][0]["result"]
         self.assertEqual([x["hits_out_of_36"]["1"] for x in choices], [6, 4, 3])
         self.assertEqual((self.s.tool_calls, self.s.requests_used, self.s.fallback_count), (2, 4, 0))
+
+    def test_funding_sale_and_purchase_are_separate_decisions(self):
+        g = self.game(use_tools=True)
+        g.actor.pos = 11
+        g.actor.cash = 220
+        g.owners[1], g.owners[3], g.owners[6] = 0, 1, 0
+        self.choice("sell", lot=6, buyer=1, price=100)
+        self.assertEqual(bot_step(g)["type"], "sell")
+        self.assertTrue(g.apply(dict(type="accept")))
+        self.choice("offer", lot=3, price=60)
+        self.assertEqual(bot_step(g)["type"], "offer")
+        first, second = [json.loads(p["messages"][1]["content"])["actions"] for p in self.payloads]
+        self.assertEqual(first["sell"]["funding_sale"], dict(lot=6, buyer=1, price=100))
+        self.assertEqual(first["offer"]["targets"][0]["shortfall"], 40)
+        self.assertEqual(second["offer"]["targets"][0]["suggested_bid"], 60)
+        self.assertNotIn("funding_sale", self.decisions()[1])
+
+    def test_reuse_comparison_until_cash_or_building_changes(self):
+        g = self.game(use_tools=True, max_calls_per_decision=4)
+        g.owners[1] = g.owners[3] = 0
+        self.remaining.append({"tool_calls": [
+            dict(id="houses", type="function", function=dict(name="compare_buildings", arguments="{}"))
+        ]})
+        for cash in (500, 500, 501, 151):
+            g.actor.cash = cash
+            self.choice("roll")
+            self.assertEqual(self.s.choose_action(g), {"type": "roll"})
+        first, repeat, changed, poor = self.decisions()
+        self.assertNotIn("tools", self.payloads[1])
+        self.assertEqual(first["building_hint"]["resale_loss"], 25)
+        self.assertEqual(repeat["comparison_skipped"], "unchanged")
+        self.assertIn("compare_buildings", changed["available_tools"])
+        self.assertEqual(poor["comparison_skipped"], "reserve")
+        for row in (repeat, poor):
+            self.assertNotIn("compare_buildings", row["available_tools"])
+            self.assertEqual(row["requests"], 1)
+        self.assertEqual(self.s.fallback_count, 0)
+
+    def test_local_redemption_keeps_dynamic_reserve(self):
+        g = self.game()
+        g.owners[1] = g.owners[3] = 0
+        g.mortgaged[1] = True
+        g.actor.pos = 11
+        g.actor.cash = 182
+        self.choice("roll")
+        self.assertEqual(self.s.choose_action(g), {"type": "roll"})
+        g.actor.cash = 183
+        self.assertEqual(self.s.choose_action(g), {"type": "redeem", "lot": 1})
+        self.assertEqual(len(self.payloads), 1)
+
+    def test_equal_hotels_need_no_extra_request(self):
+        g = self.game(use_tools=True)
+        for lot in (21, 23, 24):
+            g.owners[lot] = 0
+            g.levels[lot] = 4
+        g.levels[24] = 5
+        self.choice("build", lot=23)
+        self.assertEqual(bot_step(g), dict(type="build", lot=23))
+        request, = self.payloads
+        build = json.loads(request["messages"][1]["content"])["actions"]["build"]
+        self.assertEqual(build["lots"], [21, 23])
+        self.assertEqual(build["hint"]["lot"], 21)
+        self.assertEqual(self.decisions()[0]["auto_check"]["compare_buildings"], {"21": 0, "23": 0})
+        self.assertEqual((self.s.requests_used, self.s.tool_calls, self.s.fallback_count), (1, 0, 0))
 
     def test_build_hint_precedes_unrelated_redeem_and_respects_choice(self):
         g = self.game(use_tools=True)
@@ -446,33 +512,57 @@ class ContractTests(unittest.TestCase):
             (self.s.model_decisions, self.s.failed_requests, self.s.fallback_count), (0, 1, 1)
         )
 
-    def test_tools_only_on_demand_and_last_request_forces_final(self):
+    def test_hotel_analysis_even_with_only_one_request(self):
+        g = self.game(use_tools=True, max_requests=1)
+        g.owners[16] = g.owners[18] = g.owners[19] = 0
+        g.levels[16] = g.levels[18] = g.levels[19] = 4
+        g.players[1].pos = 12
+        self.choice("build", lot=19)
+        houses = g.stock()["houses"]
+        self.assertEqual(bot_step(g), dict(type="build", lot=19))
+        self.assertEqual(g.stock()["houses"], houses + 4)
+        body = json.loads(self.payloads[0]["messages"][1]["content"])
+        hint = body["actions"]["build"]["hint"]
+        self.assertEqual((hint["lot"], hint["level_after"], hint["rent_after"]), (19, 5, 1000))
+        self.assertEqual(hint["reserve"], body["state"]["reserve"])
+        row, = self.decisions()
+        self.assertEqual(row["auto_check"]["compare_buildings"]["19"], 33.33)
+        self.assertEqual((row["requests"], row["tool_calls"]), (1, []))
+
+    def test_reply_preview_without_second_request(self):
+        g = self.game(use_tools=True)
+        g.owners[19] = 1
+        g.active = 1
+        self.assertTrue(g.apply(dict(type="sell", lot=19, buyer=0, price=331)))
+        self.choice("reject")
+        self.assertEqual(bot_step(g), dict(type="reject"))
+        row, = self.decisions()
+        self.assertEqual(row["auto_check"]["evaluate_trade"]["capital_delta"], -131)
+        self.assertEqual(row["requests"], 1)
+        self.assertEqual(row["tool_calls"], [])
+
+    def test_fixed_price_station_is_one_compact_decision(self):
         g = self.game(use_tools=True, max_calls_per_decision=2)
+        self.s.settings.update(OPENROUTER_MODEL="mistralai/mistral-5-nano")
         g.phase = "buy"
-        g.actor.pos = 5
-        self.remaining.append(
-            {
-                "content": None,
-                "tool_calls": [
-                    dict(
-                        id="r",
-                        type="function",
-                        function=dict(name="evaluate_purchase", arguments=json.dumps({"price": BOARD[g.actor.pos].price})),
-                    )
-                ],
-            }
-        )
+        g.actor.pos, g.actor.cash = 35, 966
+        self.s.memory.plan = dict(text="Купить станцию", until=5)
         self.choice("auction")
         self.assertEqual(bot_step(g), {"type": "auction"})
-        p, q = self.payloads
-        self.assertNotIn("tools", q)
-        self.assertNotIn("insufficient_out_of_36", str(p["messages"]))
-        facts = json.loads(q["messages"][-2]["content"])["tool_results"][0]
-        self.assertEqual(facts["tool"], "evaluate_purchase")
-        self.assertEqual(facts["result"]["next_roll_without_cards"]["insufficient_out_of_36"], 0)
-        self.assertEqual(
-            (self.s.tool_calls, self.s.model_decisions, self.s.requests_used), (1, 1, 2)
-        )
+        request, = self.payloads
+        self.assertNotIn("tools", request)
+        props = request["response_format"]["json_schema"]["schema"]["properties"]
+        self.assertEqual(props, {"action": {"type": "string", "enum": ["auction", "buy"]}})
+        state = json.loads(request["messages"][1]["content"])["state"]
+        self.assertNotIn("board", state)
+        self.assertEqual(state["plan"], self.s.memory.plan)
+        self.assertEqual(state["group_owners"], {"5": -1, "15": -1, "25": -1})
+        check = state["auto_check"]["evaluate_purchase"]
+        self.assertEqual((check["price"], check["cash_after"], check["insufficient_out_of_36"]), (200, 766, 0))
+        self.assertEqual(self.decisions()[0]["auto_check"], state["auto_check"])
+        self.assertEqual((self.s.tool_calls, self.s.model_decisions, self.s.requests_used), (0, 1, 1))
+
+    def test_buy_without_tools_still_has_price(self):
         g = self.game(use_tools=False)
         g.phase = "buy"
         g.actor.pos = 5
@@ -563,6 +653,8 @@ class ContractTests(unittest.TestCase):
 
     def test_supplier_tool_400_recovers_only_this_decision(self):
         g = self.groq_game(use_tools=True, max_requests=4)
+        g.phase = "roll"
+        g.owners[19] = 1
         self.remaining.append(
             httpx.Response(
                 400,
@@ -585,8 +677,8 @@ class ContractTests(unittest.TestCase):
                 },
             )
         )
-        self.choice("buy")
-        bot_step(g)
+        self.choice("roll")
+        self.s.choose_action(g)
         p, q = self.payloads
         self.assertIn("tools", p)
         self.assertNotIn("response_format", p)
@@ -602,11 +694,8 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(
             (self.s.requests_used, self.s.failed_requests, self.s.fallback_count), (2, 1, 0)
         )
-        g.phase = "buy"
-        g.active = 0
-        g.actor.pos = 13
-        self.choice("buy")
-        bot_step(g)
+        self.choice("roll")
+        self.s.choose_action(g)
         self.assertIn("tools", self.payloads[-1])
 
     def test_truncated_first_call_uses_remaining_slot_for_command_only(self):
@@ -622,7 +711,11 @@ class ContractTests(unittest.TestCase):
         self.choice("buy")
         self.assertEqual(bot_step(g), {"type": "buy"})
         first, second = self.payloads
-        self.assertIn("tools", first)
+        self.assertNotIn("tools", first)
+        for request in (first, second):
+            state = json.loads(request["messages"][1]["content"])["state"]
+            self.assertEqual(state["nominal"], BOARD[11].price)
+            self.assertNotIn("board", state)
         self.assertNotIn("tools", second)
         self.assertTrue(second["response_format"]["json_schema"]["strict"])
         row, = self.decisions()
@@ -642,6 +735,8 @@ class ContractTests(unittest.TestCase):
 
     def test_groq_final_strict_keeps_requested_facts_without_tool_history(self):
         g = self.groq_game(use_tools=True)
+        g.phase = "auction"
+        g.auction = dict(lot=11, bid=100, leader=1, next=0, dropped=[False, False])
         self.remaining.append(
             {
                 "content": None,
@@ -654,7 +749,7 @@ class ContractTests(unittest.TestCase):
                 ],
             }
         )
-        self.choice("buy")
+        self.choice("limit", amount=140)
         bot_step(g)
         final = self.payloads[-1]
         self.assertNotIn("tools", final)
@@ -705,24 +800,112 @@ class ContractTests(unittest.TestCase):
         props = first["response_format"]["json_schema"]["schema"]["properties"]
         self.assertEqual(props, {"action": {"type": "string", "enum": ["auction", "buy"]}})
 
-    def test_trade_tool_then_final_command_under_two_requests(self):
+    def test_nano_reply_timeout_retries_only_the_command_with_original_price(self):
+        g = self.game(use_tools=True, max_calls_per_decision=2)
+        self.s.settings.update(OPENROUTER_MODEL="mistralai/mistral-5-nano", OPENROUTER_MAX_TOKENS="4096")
+        g.round = 3
+        g.owners[8] = 0
+        g.active = 1
+        self.s.memory.plan = dict(text="Удержать улицу", until=6)
+        self.assertTrue(g.apply(dict(type="offer", lot=8, price=150)))
+        self.remaining.append(httpx.Response(200, json={
+            "choices": [{"finish_reason": "length", "message": {"content": ""}}]
+        }))
+        self.choice("accept")
+        self.assertEqual(bot_step(g), dict(type="accept"))
+        first, retry = self.payloads
+        self.assertNotIn("tools", first)
+        self.assertNotIn("tools", retry)
+        props = retry["response_format"]["json_schema"]["schema"]["properties"]
+        self.assertEqual(set(props), {"action", "price"})
+        initial, short = [json.loads(p["messages"][1]["content"]) for p in (first, retry)]
+        self.assertNotIn("board", initial["state"])
+        self.assertNotIn("board", short["state"])
+        self.assertNotIn("tool_results", short)
+        self.assertEqual(short["actions"], initial["actions"])
+        self.assertEqual(short["state"]["trade"]["price"], 150)
+        self.assertEqual(short["state"]["auto_check"]["evaluate_trade"]["capital_delta"], 50)
+        self.assertEqual(short["state"]["memory"]["plan"], self.s.memory.plan)
+        self.assertNotIn("prediction", retry["messages"][0]["content"])
+        self.assertEqual((self.s.requests_used, self.s.fallback_count), (2, 0))
+
+    def test_nano_three_offers_one_request_each_and_free_counter_price(self):
+        g = self.game(use_tools=True, max_calls_per_decision=2)
+        self.s.settings.update(OPENROUTER_MODEL="mistralai/mistral-5-nano", OPENROUTER_PROVIDER="Mistral")
+        g.round = 3
+        g.owners[8] = 0
+        g.active = 1
+        self.s.memory.plan = dict(text="Сохранить участок 8", until=5)
+        for i, (price, counter) in enumerate([(100, 200), (150, 178), (151, 160)]):
+            self.assertTrue(g.apply(dict(type="offer", lot=8, price=price)))
+            self.choice("counter", price=counter)
+            self.assertEqual(bot_step(g), dict(type="counter", price=counter))
+            request = self.payloads[i]
+            self.assertNotIn("tools", request)
+            body = json.loads(request["messages"][1]["content"])
+            state = body["state"]
+            self.assertNotIn("board", state)
+            self.assertEqual(state["memory"]["plan"], self.s.memory.plan)
+            self.assertEqual(state["trade"]["price"], price)
+            facts = state["auto_check"]["evaluate_trade"]
+            self.assertEqual(facts["capital_delta"], price - 100)
+            examples = [row["price"] for row in facts["counters"]]
+            if i == 0:
+                self.assertEqual(examples, [150, 200])
+                self.assertNotIn("negotiation", state)
+            else:
+                previous = state["negotiation"]
+                self.assertEqual(previous["difference"], [50, 1][i-1])
+                self.assertEqual(previous["rejected_counter"], [200, 178][i-1])
+                self.assertTrue(all(price < v < previous["rejected_counter"] for v in examples))
+                self.assertNotIn(counter, examples)
+                props = request["response_format"]["json_schema"]["schema"]["properties"]
+                self.assertEqual(set(props), {"action", "price"})
+            self.assertTrue(g.apply(dict(type="reject")))
+        self.assertEqual((self.s.requests_used, self.s.fallback_count, self.s.tool_calls), (3, 0, 0))
+
+    def test_counter_examples_obey_premium_and_buyer_cash(self):
+        g = self.game(use_tools=True)
+        g.owners[1], g.owners[3] = 0, 1
+        g.active = 1
+        g.actor.cash = 95
+        self.assertTrue(g.apply(dict(type="offer", lot=1, price=60)))
+        self.choice("counter", price=94)
+        self.assertEqual(bot_step(g), dict(type="counter", price=94))
+        facts = self.decisions()[0]["auto_check"]["evaluate_trade"]
+        self.assertEqual([x["price"] for x in facts["counters"]], [90, 95])
+
+    def test_expensive_purchase_compared_before_first_reply(self):
         g = self.game(use_tools=True, max_requests=2)
         g.owners[11] = 1
         g.active = 1
         self.assertTrue(g.apply(dict(type="sell", lot=11, buyer=0, price=1140)))
-        self.remaining.append({"tool_calls": [
-            dict(id="trade", type="function", function=dict(name="evaluate_trade",
-                                                            arguments='{"price":1140}'))
-        ]})
         self.choice("reject")
         self.assertEqual(bot_step(g), {"type": "reject"})
+        first, = self.payloads
+        self.assertNotIn("tools", first)
+        facts = json.loads(first["messages"][1]["content"])["state"]["auto_check"]["evaluate_trade"]
+        self.assertEqual(facts["capital_delta"], -1000)
+        self.assertEqual((self.s.requests_used, self.s.fallback_count), (1, 0))
+
+    def test_tool_final_schema_omits_notes(self):
+        g = self.game(use_tools=True, max_calls_per_decision=2)
+        self.s.settings.update(OPENROUTER_MODEL="mistralai/mistral-5-nano")
+        g.owners[19] = 1
+        self.remaining.append({"tool_calls": [
+            dict(id="price", type="function", function=dict(name="evaluate_trade",
+                                                            arguments='{"lot":19,"price":200}'))
+        ]})
+        self.choice("offer", lot=19, price=200)
+        self.assertEqual(bot_step(g)["type"], "offer")
         first, final = self.payloads
-        self.assertEqual([t["function"]["name"] for t in first["tools"]], ["evaluate_trade"])
+        self.assertIn("tools", first)
         self.assertNotIn("tools", final)
-        facts = json.loads(final["messages"][-2]["content"])["tool_results"][0]["result"]
-        self.assertEqual(facts["buyer_capital_delta"], -1000)
-        self.assertEqual(self.s.last_diagnostic["tools_used"], ["evaluate_trade"])
-        self.assertEqual((self.s.requests_used, self.s.fallback_count), (2, 0))
+        props = final["response_format"]["json_schema"]["schema"]["properties"]
+        for key in ("plan", "prediction", "hypothesis"):
+            self.assertNotIn(key, props)
+            self.assertNotIn(key, final["messages"][0]["content"])
+        self.assertEqual(self.s.fallback_count, 0)
 
     def test_auth_failure_does_not_consume_retry(self):
         g = self.groq_game(use_tools=True)

@@ -44,7 +44,8 @@ class LLMStatsTests(unittest.TestCase):
 
     def test_tools_requests_fallback_and_local_statistics(self):
         initial,g=self.new(bot_params={'use_tools':True})
-        g.active,g.phase=1,'buy';g.actor.pos=11;g.actor.cash=240
+        # Оставляем стартовый баланс, чтобы хватило и на участок, и на резерв Experienced.
+        g.active,g.phase=1,'buy';g.actor.pos=11
         self.http.side_effect=[response({'role':'assistant','content':None,'tool_calls':[{'id':'board','type':'function','function':{'name':'get_board_state','arguments':'{}'}}]},'tool_calls'),httpx.Response(400,json={'error':{'message':'provider error','code':400}})]
         state=handle_api('/api/advance',{'game_id':initial['game_id'],'version':0})
         stats=state['players'][1]['llm'];self.assertEqual((stats['requests'],stats['errors'],stats['tool_calls'],stats['fallback_count']),(2,1,1,1))

@@ -31,6 +31,7 @@ export default function App({ catalog }: {catalog:Catalog}) {
   const [game, setGame] = useState<Game|null>(null);
   const [modal, setModal] = useState<Modal|null>(null);
   const [busy, setBusy] = useState(false);
+  const [paused, setPaused] = useState(false);
 
   const [delay, setDelay] = useState(savedDelay);
 
@@ -63,7 +64,9 @@ export default function App({ catalog }: {catalog:Catalog}) {
     try {
       const next = await api(path, body);
       setGame(next);
+      setPaused(false);
     } catch (error) {
+      if (path === 'advance') setPaused(true);
       setModal({ kind: 'error', text: error instanceof Error ? error.message : String(error) });
     } finally {
       setBusy(false);
@@ -82,11 +85,11 @@ export default function App({ catalog }: {catalog:Catalog}) {
 
   // Как только ход переходит боту, просим Python сделать одно действие.
   useEffect(() => {
-    if (!game || busy || modal || game.phase === 'end') return;
+    if (!game || busy || modal || paused || game.phase === 'end') return;
     if (game.players[game.view.actor].kind === 'human') return;
     const timer = setTimeout(step, delay);
     return () => clearTimeout(timer);
-  }, [game, busy, modal, delay]);
+  }, [game, busy, modal, paused, delay]);
 
   return (
     <>
@@ -107,6 +110,9 @@ export default function App({ catalog }: {catalog:Catalog}) {
         </div>
       </header>
       <main className="shell">
+        {paused && game && (
+          <p role="status">Ход бота не завершён. <button disabled={busy} onClick={step}>Повторить ход</button></p>
+        )}
         {game ? (
           <Table catalog={catalog} game={game} busy={busy}
             onAction={sendAction} onModal={setModal} />

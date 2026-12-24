@@ -139,7 +139,6 @@ def handle_api(path, body):
         return standings(run_tournament(config))
 
     if path == "/api/new":
-        # Выбор резерва через OpenRouter не должен задерживать другие партии.
         session = new_session(body)
         with sessions_lock:
             sessions[session.id] = session
@@ -168,9 +167,11 @@ def handle_api(path, body):
             action = bot_step(game)
             strategy = actor.strategy
             if isinstance(strategy, LLMBot) and strategy.last_diagnostic:
-                # Прогнозы и план доступны в локальном логе, но не игроку за столом.
-                diagnostic = {k: v for k, v in strategy.last_diagnostic.items()
-                              if k not in ("memory", "note", "feedback")}
+                # В журнале остаются потолок, план, варианты цен и результаты расчётов.
+                public = ("player", "round", "phase", "requests", "requests_used", "ms",
+                          "tool_calls", "tools_used", "model", "provider", "cost")
+                diagnostic = {k: strategy.last_diagnostic[k] for k in public
+                              if k in strategy.last_diagnostic}
                 diagnostic["action"] = action["type"]
         elif game.actor.kind != "human" or not game.apply(body["action"]):
             raise ValueError("Недопустимый ход.")

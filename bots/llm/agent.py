@@ -3,27 +3,32 @@
 import json
 import os
 import re
+from time import sleep
 from pathlib import Path
 from bots.llm import openrouter
-from bots.llm.diagnostics import ModelError
-from bots.llm.memory import clean_note
-from bots.llm.prompts import focus, instructions, result_guidance, tool_guidance
+from bots.llm.diagnostics import ModelError, safe_text
+from bots.llm.memory import PLAN_FIELDS, clean_note
+from bots.llm.market import resale_signals
+from bots.llm.prompts import final_check, focus, instructions, question, result_guidance, tool_guidance
 from bots.llm.state import FIELDS, public_actions, public_view, resolve
-from bots.llm.tools import building_hint, schemas, execute
+from bots.llm.tools import schemas, execute
 
 ENV_FILE = Path(__file__).with_name(".env")
 DEFAULTS = dict(
     OPENROUTER_API_KEY="",
     OPENROUTER_URL="https://openrouter.ai/api/v1",
-    OPENROUTER_MODEL="openrouter/free",
-    OPENROUTER_PROVIDER="",
-    OPENROUTER_TIMEOUT="8",
-    OPENROUTER_REASONING="false",
-    OPENROUTER_MAX_TOKENS="",
+    OPENROUTER_MODEL="mistralai/mistral-5-nano",
+    OPENROUTER_PROVIDER="mistral/zdr",
+    OPENROUTER_TIMEOUT="65",
+    OPENROUTER_REASONING="true",
+    OPENROUTER_REASONING_EFFORT="low",
+    OPENROUTER_MAX_TOKENS="8192",
     OPENROUTER_MAX_REQUESTS="200",
-    OPENROUTER_USE_TOOLS="false",
+    OPENROUTER_USE_TOOLS="true",
     LLM_LOG_DIR="logs/llm",
-    OPENROUTER_MAX_CALLS_PER_DECISION="2",
+    LLM_EXPLAIN="true",
+    LLM_STYLE="",
+    OPENROUTER_MAX_CALLS_PER_DECISION="3",
 )
 
 
@@ -34,30 +39,66 @@ def settings():
             k, sep, v = line.strip().partition("=")
             if sep and k in DEFAULTS:
                 values[k] = v.strip().strip("'\042")
-    return {k: os.getenv(k) or values.get(k) or v for k, v in DEFAULTS.items()}
+    config = {k: os.getenv(k) or values.get(k) or v for k, v in DEFAULTS.items()}
+    if config["OPENROUTER_MODEL"] != DEFAULTS["OPENROUTER_MODEL"]:
+        # Настройки маршрута Nano не должны применяться к другим моделям.
+        for key, default in (("OPENROUTER_PROVIDER", ""), ("OPENROUTER_MAX_TOKENS", ""),
+                             ("OPENROUTER_REASONING", "false"), ("OPENROUTER_MAX_CALLS_PER_DECISION", "2")):
+            config[key] = os.getenv(key) or values.get(key) or default
+    return config
 
 
-def _decision_schema(options, notes=()):
-    # В строгой схеме Groq все ключи обязательны. Неиспользуемые поля равны null.
-    props = {"action": {"type": "string", "enum": sorted(options)}}
-    fields = {field for k in options for field in FIELDS.get(k, ())}
-    for field in sorted(fields):
-        actions = sorted(k for k in options if field in FIELDS.get(k, ()))
-        props[field] = {
-            "anyOf": [{"type": "integer"}, {"type": "null"}],
-            "description": f"Обязательно число для {', '.join(actions)}. Иначе null.",
-        }
+def _object(props):
+    return dict(type="object", properties=props, required=list(props), additionalProperties=False)
+
+
+def _decision_schema(options, notes=(), *, flat=False):
+    # У каждого типа хода свои поля. В offer нельзя по ошибке заполнить buyer от sell.
+    moves = []
+    for action, limits in options.items():
+        fields = {"action": {"type": "string", "enum": [action]}}
+        for field in FIELDS.get(action, ()):
+            fields[field] = {"type": "integer"}
+        if "lot" in fields:
+            lots = (limits.get("lots") or limits.get("price_by_lot")
+                    or limits.get("max_price_by_lot_then_buyer") or limits.get("lot_to_bank_amount"))
+            if lots:
+                fields["lot"]["enum"] = sorted(lots)
+        moves.append(_object(fields))
+    if flat:
+        # У Gemma во вложенном move встречались объекты без action.
+        props = {"action": {"type": "string", "enum": sorted(options)}}
+        for field in sorted({f for kind in options for f in FIELDS.get(kind, ())}):
+            spec = {"type": "integer"}
+            if field == "lot":
+                lots = {n for move in moves for n in move["properties"].get("lot", {}).get("enum", [])}
+                if lots:
+                    spec["enum"] = sorted(lots)
+            if all(field in move["properties"] for move in moves):
+                props[field] = spec
+            else:
+                props[field] = {"anyOf": [spec, {"type": "null"}]}
+    elif any(k in FIELDS for k in options):
+        props = {"move": {"anyOf": moves}}
+    else:
+        props = {"action": {"type": "string", "enum": sorted(options)}}
     for key in notes:
         value = {"type": "string"}
+        if key in ("goal", "why"):
+            props[key] = value
+            continue
         if key == "prediction":
             value["enum"] = ["accept", "reject", "counter"]
+        if key == "plan":
+            fields = {k: {"type": "string"} for k in PLAN_FIELDS}
+            fields["target_lots"] = {"type": "array", "items": {"type": "integer"}}
+            props[key] = {"anyOf": [_object(fields), {"type": "string", "enum": ["clear"]},
+                                    {"type": "null"}]}
+            continue
         props[key] = {"anyOf": [value, {"type": "null"}]}
-    return {
-        "type": "object",
-        "properties": props,
-        "required": list(props),
-        "additionalProperties": False,
-    }
+    # Сначала цель и обоснование, затем ход и заметки для будущих ходов.
+    props = {k: props[k] for k in ("goal", "why") if k in props} | props
+    return _object(props)
 
 
 def _unique_pairs(pairs):
@@ -82,19 +123,110 @@ def _answer(content, options, schema, notes=(), report=None, secret=""):
         raise ModelError("Ответ не является одним JSON-объектом.", category="answer") from err
     extra = {}
     if isinstance(data, dict):
+        extra = {key: data.pop(key) for key in notes if key in data}
+        if (schema and "move" in schema["properties"] and set(data) == {"move"}
+                and isinstance(data["move"], dict)):
+            data = data["move"]
         # Схема разных действий допускает null в неиспользуемых полях.
         for key in ("lot", "buyer", "price", "amount"):
             if key in data and data[key] is None:
                 del data[key]
-        extra = {key: data.pop(key) for key in notes if key in data}
     try:
         move = resolve(data, options)
+        if report is not None and "goal" in notes:
+            # Пояснение к решению не должно превратиться в инструкцию следующему ходу.
+            report["explanation"] = {key: safe_text(extra.pop(key, ""), secret).strip()[:240]
+                                     for key in ("goal", "why")}
         if report is not None and extra:
             report["note"] = clean_note(extra, secret)
         return move
     except ValueError as err:
         # resolve() emits only locally authored strings; never echo model output.
         raise ModelError(str(err), category="answer") from err
+
+
+def _pack_results(rows):
+    """Общие поля нескольких расчётов передаём один раз. В журнале остаются полные ответы."""
+    if len(rows) < 2 or any(row["tool"] != "evaluate_trade" for row in rows):
+        return rows
+    first = rows[0]["result"]
+    common = {k: v for k, v in first.items()
+              if all(k in r["result"] and r["result"][k] == v for r in rows[1:])}
+    if not common:
+        return rows
+    variants = [dict(args=r["args"], request=r["request"],
+                     result={k: v for k, v in r["result"].items() if k not in common}) for r in rows]
+    return dict(tool="evaluate_trade", common_result=common, variants=variants)
+
+
+def _short_retry(payload, options, report, notes, *, nested=False):
+    """Запрашиваем только команду из той же позиции. Стратегию Python не подменяет."""
+    state = payload["state"]
+    keys = ("me", "active", "round", "final_round", "phase", "players", "auction",
+            "trade", "lot", "debt", "trades_left", "stock")
+    data = {k: state[k] for k in keys if k in state}
+    if "style" in payload:
+        data["style"] = payload["style"]
+    memory = state.get("memory", {})
+    data["memory"] = {k: memory[k] for k in ("plan", "last_reply", "recent", "declined") if k in memory}
+    data["columns"] = state["columns"][:9]
+    data["board"] = [tile[:9] for tile in state["board"]]
+    focus_keys = ("accept", "reject", "lead", "resale", "cash", "lot", "stations", "if_acquired",
+                  "market", "sell_unlocks")
+    focus_data = {k: v for k, v in payload.get("focus", {}).items() if k in focus_keys}
+    commands = [f"{k}({', '.join(FIELDS.get(k, ()))})" for k in options]
+    where = "внутри объекта move" if nested else "на верхнем уровне"
+    prompt = ("Ты играешь в Монополию. Уцелей и опереди других по капиталу к final_round. "
+              "Выбери одно действие сейчас. Без дополнительных вызовов. "
+              "offer — покупка у владельца, sell — продажа своего актива, roll завершает переговоры. "
+              f"Верни JSON с полем action и только аргументами команды {where}. "
+              "Доступно " + ", ".join(commands) + ".")
+    if "goal" in notes:
+        prompt += " Добавь короткие goal и why на верхнем уровне."
+    if "style" in payload:
+        prompt += STYLE_HINT
+    if memory.get("declined"):
+        prompt += REFUSAL_HINT
+    if focus_data.get("sell_unlocks"):
+        prompt += SELL_HINT
+    if "offer" in options:
+        prompt += (" Оцени, какую сеть или улицу можешь начать собирать прямо сейчас. "
+                   "Доход по станциям 25/50/100/200 на каждую действующую клетку при 1/2/3/4 станциях. "
+                   "Разовые затраты могут окупиться за несколько попаданий. Сравни цену отказа с премией, "
+                   "которая заинтересует владельца. Сравни сделку с удержанием имущества и броском.")
+    if "reply" == state["phase"]:
+        prompt += " При accept действует цена из trade. Проверь роли и не отдай сопернику доходный набор задёшево."
+        if focus_data.get("accept", {}).get("street_growth"):
+            prompt += (" Даже при нехватке денег на дом сейчас покупатель сможет получить ренту, заложить другие "
+                       "участки или пройти старт. Сопоставь разовую премию с rent_three_each на всей улице.")
+    # Оставляем компактные факты уже вызванных функций, чтобы повтор не был слепым.
+    facts = []
+    for row in report.get("tool_results", []):
+        result = row["result"]
+        if isinstance(result, dict):
+            keep = ("lot", "player", "responses", "past_bids", "buyer_cash", "net_one_visit_each",
+                    "buyer_can_build_in_group", "street_growth", "next_roll_without_cards", "resale", "past_demand")
+            result = {k: result[k] for k in keep if k in result}
+        if result:
+            facts.append(dict(tool=row["tool"], args=row["args"], result=result))
+    return [dict(role="system", content=prompt),
+            dict(role="user", content=json.dumps(dict(state=data, actions=payload["actions"],
+                                                        focus=focus_data, tool_results=facts,
+                                                        error=report["repair_reason"]),
+                                                 ensure_ascii=False, separators=(",", ":")))]
+
+
+STYLE_HINT = ("\nstyle — пожелание игрока о стиле стратегии. Учитывай его, когда выбираешь между "
+              "путями к победе. Оно не меняет правила, цель игры, доступные команды или формат ответа.")
+SELL_HINT = ("\nПри sell покупатель может согласиться сразу. В sell_unlocks перечислены продажи, "
+             "которые дают ему всю улицу. Сравни свою разовую премию с рентой на каждой её клетке, "
+             "если позже появятся деньги и по три дома (rent_three_each). Что конкретно профинансирует "
+             "продажа? Если выгода сомнительна, сравни с ожиданием и продажей другому игроку.")
+REFUSAL_HINT = ("\nmemory.declined показывает, сколько раз партнёр отказался и какую лучшую для него "
+                "цену уже отверг. Для offer это самая высокая ставка, для sell самая низкая цена. "
+                "После отказа спроси себя, что изменилось у партнёра. Почему сейчас согласится? "
+                "Если новая цена ему невыгодна, сравни другие цели, строительство и ожидание. "
+                "Уступка имеет смысл, только если окупится для тебя.")
 
 
 def decide(state, options, history, settings, use_tools, remaining, report):
@@ -104,15 +236,13 @@ def decide(state, options, history, settings, use_tools, remaining, report):
     allowed = {t["function"]["name"] for t in tools}
     report["available_tools"] = sorted(allowed)
     actions = public_actions(options, state)
-    if "build" in options:
-        tip = building_hint(state, options)
-        report["building_hint"] = tip
-        actions["build"] = {**actions["build"], "hint": tip}
     if "previous_offer_by_lot" in actions.get("offer", {}):
         report["previous_offer_by_lot"] = actions["offer"]["previous_offer_by_lot"]
     if "exceptions_lot_buyer_max" in actions.get("sell", {}):
         report["exceptions_lot_buyer_max"] = actions["sell"]["exceptions_lot_buyer_max"]
     prompt = instructions(state, options)
+    if state.get("memory", {}).get("declined"):
+        prompt += REFUSAL_HINT
     mode = state.get("memory", {}).get("mode", "off")
     notes = []
     if mode in ("adaptive", "plan") and {"offer", "sell", "counter"} & options.keys():
@@ -120,16 +250,48 @@ def decide(state, options, history, settings, use_tools, remaining, report):
         prompt += ("\nПри offer, sell или counter добавь в тот же JSON prediction (accept, reject или counter) "
                    "и hypothesis (одна фраза о поведении адресата по фактам). Покупатель не может ответить counter. "
                    "При других действиях оба поля null.")
-    if mode == "plan" and state["phase"] in ("roll", "reply", "auction"):
+    if mode == "plan" and state["phase"] in ("roll", "reply", "auction", "buy"):
         notes.append("plan")
-        prompt += ("\nВ том же JSON поле plan — цель с номером участка, следующий шаг и условие отмены до 120 символов по-русски. "
-                   "Если просто бросаешь кубики или нет цели — null. "
-                   "Сохрани замысел между ходами. null оставляет план, строка clear отменяет.")
+        prompt += ("\nСверь прошлый план с owners_now, последним ответом и деньгами. "
+                   "Если цель изменилась или появилась возможность, запиши plan объектом. "
+                   "objective — как получить преимущество, target_lots — массив до 4 номеров участков, "
+                   "next_step — следующее действие и с кем, alternative — иной путь при отказе, "
+                   "reconsider_if — проверяемое условие пересмотра. Пиши кратко. "
+                   "Поле plan=null сохраняет план, строка clear снимает его. "
+                   "Если сделка ещё не принята, не считай актив своим.")
+    if openrouter.explain(settings):
+        notes.extend(("goal", "why"))
+        prompt += ("\nНачни итоговый JSON с двух коротких полей на русском для журнала, затем укажи команду. "
+                   "goal — игровая цель, why — один проверяемый факт с поля или из инструмента, "
+                   "который объясняет выбор по сравнению с альтернативой. По одной фразе, без хода рассуждений.")
+    nano = settings["OPENROUTER_MODEL"] == "mistralai/mistral-5-nano"
+    gemma = settings["OPENROUTER_MODEL"] == "google/gemma-4-26b-a4b-it"
+    compact = nano or gemma
+    if compact:
+        prompt += ("\nНа этом шаге достаточно одного короткого сравнения. "
+                   "Если нужны расчёты, отправь нужные вызовы вместе, обычно хватает одного-двух. "
+                   "Ответ — один JSON без Markdown. action и его числовые аргументы на верхнем уровне. "
+                   "Дополнительные поля верхнего уровня: " + (", ".join(notes) or "нет") + ". "
+                   "Команда roll не требует аргументов. Не дублируй поля plan на верхнем уровне.")
     view = public_view(state)
     summary = focus(state, actions)
+    if "sell_unlocks" in summary:
+        prompt += SELL_HINT
+    if "sell" in options or state["phase"] == "reply":
+        signals = resale_signals(state, options)
+        if signals:
+            summary["resale"] = signals
+    report["context"] = dict(focus=summary, actions=actions)
     payload = dict(state=view, actions=actions)
+    if state.get("_style"):
+        prompt += STYLE_HINT
+        payload["style"] = state["_style"]
     if summary:
         payload["focus"] = summary
+    check = question(state, summary)
+    if check:
+        payload["question"] = check
+        report["context"]["question"] = check
     base = [
         dict(role="system", content=prompt),
         dict(
@@ -148,14 +310,18 @@ def decide(state, options, history, settings, use_tools, remaining, report):
     report["tool_results"] = compact_results
     plain = False
     structured = openrouter.supports_schema(settings)
+    # В длинных меню Nano зацикливается при генерации вложенных вариантов move.
+    # Для таких задач оставляем плоский JSON. Тип и все аргументы проверяет resolve.
+    if nano and any(k in FIELDS for k in options):
+        structured, plain = False, True
     with openrouter.open_client(settings) as client:
         for i in range(remaining):
             report["step"] = f"запрос {i + 1}"
             report["final_only"] = i + 1 == remaining
             # На последнем шаге отправляем факты без повторного описания инструментов.
-            final_request = recovered or (report["final_only"] and bool(compact_results))
+            final_request = recovered or (i > 0 and (compact or report["final_only"]))
             active_tools = [] if final_request else tools
-            schema = _decision_schema(options, notes) if structured and not active_tools and not plain else None
+            schema = _decision_schema(options, notes, flat=gemma) if structured and not active_tools and not plain else None
             sent = list(base if final_request else messages)
             if compact_results:
                 # Подсказка о смысле чисел нужна и после отключения инструментов.
@@ -167,7 +333,7 @@ def decide(state, options, history, settings, use_tools, remaining, report):
                         dict(
                             role="user",
                             content=json.dumps(
-                                {"tool_results": compact_results},
+                                {"tool_results": _pack_results(compact_results) if compact else compact_results},
                                 ensure_ascii=False,
                                 separators=(",", ":"),
                             ),
@@ -176,7 +342,9 @@ def decide(state, options, history, settings, use_tools, remaining, report):
                 sent.append(
                     dict(
                         role="user",
-                        content="Верни команду с полем action в JSON без вызовов функций."
+                        content=final_check(state, compact_results)
+                        + " Верни команду с полем action в JSON без вызовов функций."
+                        + (" Добавь goal и why." if "goal" in notes else "")
                         + (
                             " Предыдущий ответ не принят: " + report["repair_reason"]
                             if recovered
@@ -184,6 +352,26 @@ def decide(state, options, history, settings, use_tools, remaining, report):
                         ),
                     )
                 )
+            if schema and gemma:
+                sent.append(dict(role="user", content=(
+                    "В action только имя команды. Аргументы, которые ей не нужны, заполни null. "
+                    "Если выбрал buy или auction, все числовые поля команды равны null."
+                )))
+            if schema and "move" in schema["properties"]:
+                sent.append(dict(role="user", content=(
+                    "По схеме ответа помести команду с полем action внутрь объекта move. "
+                    "Заметки, если запрошены, оставь на верхнем уровне."
+                )))
+            if compact and recovered and i == 2:
+                # Третий слот тратим только на исправление, если он разрешён в конфиге.
+                report["short_retry"] = True
+                if gemma and schema:
+                    # Отдельная схема для каждого типа хода, без необязательных чисел.
+                    schema = _decision_schema(options, [k for k in notes if k in ("goal", "why")])
+                else:
+                    schema, plain = None, False
+                nested = bool(schema and "move" in schema["properties"])
+                sent = _short_retry(payload, options, report, notes, nested=nested)
             try:
                 msg = openrouter.chat(
                     client,
@@ -196,12 +384,13 @@ def decide(state, options, history, settings, use_tools, remaining, report):
                 )
                 calls = msg.get("tool_calls")
                 if not calls:
-                    return _answer(msg.get("content"), options, schema, notes, report, settings["OPENROUTER_API_KEY"])
+                    return _answer(msg.get("content"), options, schema, notes, report,
+                                   settings["OPENROUTER_API_KEY"])
                 if (
                     not active_tools
                     or report["final_only"]
                     or not isinstance(calls, list)
-                    or len(calls) > len(tools)
+                    or len(calls) > 8
                 ):
                     raise ModelError(
                         "Недопустимый вызов инструментов или исчерпан лимит решения.",
@@ -227,6 +416,7 @@ def decide(state, options, history, settings, use_tools, remaining, report):
                     compact_results.append(
                         {
                             "tool": c["function"]["name"],
+                            "request": report["requests"],
                             "args": json.loads(c["function"]["arguments"]),
                             "result": json.loads(r["content"]),
                         }
@@ -234,18 +424,28 @@ def decide(state, options, history, settings, use_tools, remaining, report):
                     report["tool_calls"] += 1
                     report.setdefault("tools_used", []).append(c["function"]["name"])
             except ModelError as err:
+                report.setdefault("issues", []).append(dict(request=report["requests"], category=err.category,
+                                                            message=safe_text(str(err), settings["OPENROUTER_API_KEY"])))
+                # После 429 повторяем только в пределах оставшихся запросов.
+                if err.retry_after is not None and not recovered and i + 1 < remaining:
+                    sleep(err.retry_after)
+                    recovered = True
+                    report["repaired_failures"] = 1
+                    report["repair_reason"] = "HTTP 429"
+                    continue
                 repairable = (
                     err.category == "answer"
                     or (active_tools and err.category == "tool_protocol")
                     or (not active_tools and err.category == "output_protocol")
                     or isinstance(err, openrouter.EmptyCompletion)
                 )
-                if recovered or i + 1 >= remaining or not repairable:
+                reserve = compact and i == 1 and err.category == "answer"
+                if (recovered and not reserve) or i + 1 >= remaining or not repairable:
                     raise
                 recovered = True
-                report["repaired_failures"] = 1
+                report["repaired_failures"] = report.get("repaired_failures", 0) + 1
                 report["repair_reason"] = str(err)
                 # If an advertised schema was rejected, retry once in plain text, not with the same schema.
-                plain = err.category == "output_protocol"
+                plain = plain or err.category == "output_protocol"
                 continue
     raise ModelError("Агент не выбрал действие.")

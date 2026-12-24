@@ -20,15 +20,47 @@ def table():
 
 
 class MemoryTests(unittest.TestCase):
+    def test_mortgage_history_matches_the_change_in_wealth(self):
+        g = table()
+        m = Memory("plan")
+        for kind in ("mortgage", "redeem"):
+            cash, capital = g.actor.cash, g.worth(g.actor)
+            a = dict(type=kind, lot=19)
+            m.record(g, a)
+            self.assertTrue(g.apply(a))
+            step = m.context(g, None)["recent"][-1]
+            self.assertEqual(step["cash_delta"], g.actor.cash - cash)
+            self.assertEqual(step["capital_delta"], g.worth(g.actor) - capital)
+        self.assertEqual([x["type"] for x in m.recent], ["mortgage", "redeem"])
+        self.assertIn("mortgage", menu(g))
+
+    def test_recent_actions_do_not_leak_or_grow(self):
+        g = table()
+        m = Memory("history")
+        other = Memory("off")
+        for i in range(10):
+            m.record(g, {"type": "roll"})
+            other.record(g, {"type": "roll"})
+        offer = {"type": "offer", "lot": 16, "price": 181}
+        m.record(g, offer)
+        self.assertTrue(g.apply(offer))
+        self.assertTrue(g.apply({"type": "reject"}))
+        observed = m.context(g, None)["recent"]
+        self.assertEqual(len(observed), 6)
+        self.assertEqual(observed[-1]["reply"], "reject")
+        self.assertEqual(other.context(g, None), {})
+        self.assertFalse(other.recent)
+
     def test_rejection_replaces_nominal_price_advice(self):
         g = table()
         g.owners[18] = 0
         self.assertTrue(g.apply(dict(type="offer", lot=16, price=210)))
         self.assertTrue(g.apply(dict(type="reject")))
         s = snapshot(g)
+        s["memory"] = Memory("plan").context(g, None)
         advice = focus(s, public_actions(menu(g), s))
-        self.assertIn("№16 за 210", advice)
-        self.assertNotIn("попробуй выкуп", advice)
+        self.assertEqual(advice["seller_history_for_last"][16]["reject"], 1)
+        self.assertEqual(s["memory"]["opponents"][1]["my_last_offers"][16]["price"], 210)
         self.assertIn("roll", menu(g))
         self.assertIn(16, menu(g)["offer"]["price_by_lot"])
 

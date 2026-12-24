@@ -43,14 +43,33 @@ class LLMStatsTests(unittest.TestCase):
         self.assertEqual((stats['requests'],stats['errors'],stats['model_decisions']),(1,0,1))
         self.assertEqual(g.owners[11],1)
 
-    def test_tools_requests_fallback_and_local_statistics(self):
+    def test_failed_request_leaves_web_session_retryable(self):
         initial,g=self.new(bot_params={'use_tools':True})
         g.active,g.phase=1,'buy';g.actor.pos=11;g.actor.cash=240
         self.http.side_effect=[response({'role':'assistant','content':None,'tool_calls':[{'id':'board','type':'function','function':{'name':'evaluate_purchase','arguments':json.dumps({'price':BOARD[11].price})}}]},'tool_calls'),httpx.Response(400,json={'error':{'message':'provider error','code':400}})]
-        state=handle_api('/api/advance',{'game_id':initial['game_id'],'version':0})
-        stats=state['players'][1]['llm'];self.assertEqual((stats['requests'],stats['errors'],stats['tool_calls'],stats['fallback_count']),(2,1,1,1))
-        self.assertEqual(stats['model_decisions'],0);self.assertEqual(self.http.call_count,2)
-        self.assertEqual(g.owners[11],1)
+        request = {"game_id": initial["game_id"], "version": 0}
+        with self.assertRaisesRegex(ValueError, "400"):
+            handle_api("/api/advance", request)
+        stats = llm_stats(g, g.actor)
+        self.assertEqual((stats["requests"], stats["errors"], stats["tool_calls"], stats["fallback_count"]), (2,1,1,0))
+        self.assertEqual(stats["model_decisions"], 0)
+        self.assertEqual(g.owners[11], -1)
+        self.http.side_effect = [response({"content": '{"action":"buy"}'})]
+        state = handle_api("/api/advance", request)
+        self.assertEqual(state["version"], 1)
+        self.assertEqual(g.owners[11], 1)
+
+    def test_browser_cannot_read_the_other_bidders_limit(self):
+        state, game = self.new(bot_params={"use_tools": False})
+        game.phase = "auction"
+        game.auction = dict(lot=11, leader=0, next=1, bid=10, dropped=[False, False])
+        self.http.return_value = response({"content": '{"action":"limit","amount":321}'})
+        after = handle_api("/api/advance", {"game_id": state["game_id"], "version": 0})
+        self.assertEqual(after["auction"]["bid"], 20)
+        self.assertEqual(game.players[1].strategy.last_diagnostic["model_action"]["amount"], 321)
+        self.assertFalse({"memory", "note", "feedback", "model_action", "previous_limit",
+                          "skipped", "tool_results"} & after["llm"].keys())
+        self.assertEqual(after["llm"]["action"], "bid")
 
     def test_last_bot_action_announced_once_with_bankruptcy_shortfall(self):
         with self.assertLogs('monopoly.llm','INFO') as logs:
@@ -81,8 +100,19 @@ class LLMStatsTests(unittest.TestCase):
         g=Game([Player(0,'A'),bot]);g.owners[1]=1;bot.cash=1400;g._finish('capital');self.assertIn('1460 $ против 1500 $',llm_stats(g,bot)['result'])
 
     def test_tournament_random_seats_and_all_counters(self):
-        config={'round_count':2,'seed_start':42,'bots':[{'name':'A','class':'llm','config':{'max_requests':0}},{'name':'B','class':'llm','config':{'max_requests':0}}]}
-        with patch('engine.ROUND_LIMIT',3):games=list(run_tournament(config))
+        config = {
+            "round_count": 2, "seed_start": 42,
+            "bots": [{"name": name, "class": "llm", "config": {"max_requests": 100}} for name in ("A", "B")],
+        }
+
+        def decide(state, options, *args):
+            for action in ("roll", "buy", "auction", "pass", "reject"):
+                if action in options:
+                    return {"type": action}
+            raise AssertionError(options)
+
+        with patch("engine.ROUND_LIMIT", 3), patch("bots.llm.agent.decide", side_effect=decide):
+            games = list(run_tournament(config))
         self.assertEqual([g.seed for g in games], [42, 43])
         self.assertEqual([[b.name for b in g.bots] for g in games], [['B', 'A'], ['B', 'A']])
         self.http.assert_not_called()
@@ -91,7 +121,7 @@ class LLMStatsTests(unittest.TestCase):
             self.assertEqual(load_games(folder), games)
         counters=('model_decisions','local_decisions','tool_calls','fallback_count','budget_exhaustions')
         for row in standings(games):
-            self.assertEqual(row['llm_requests'],0);self.assertEqual(row['llm_model_decisions'],0)
+            self.assertEqual(row['llm_requests'],0);self.assertGreater(row['llm_model_decisions'],0)
             self.assertEqual([g['game_id'] for g in row['llm_games']],[0,1]);self.assertGreater(row['llm_local_decisions'],0)
             for k in counters:self.assertEqual(row['llm_'+k],sum(g[k] for g in row['llm_games']))
 

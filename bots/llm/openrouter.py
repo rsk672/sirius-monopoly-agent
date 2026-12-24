@@ -84,7 +84,33 @@ def groq_structured(settings):
 
 
 def supports_schema(settings):
-    return groq_structured(settings) or settings["OPENROUTER_MODEL"] == "mistralai/mistral-5-nano"
+    model = settings["OPENROUTER_MODEL"]
+    if model == "google/gemma-4-26b-a4b-it" and settings["OPENROUTER_PROVIDER"].lower() == "darkbloom/int4":
+        return True
+    deepinfra = settings["OPENROUTER_PROVIDER"].lower() == "deepinfra/bf16"
+    return (groq_structured(settings) or model == "mistralai/mistral-5-nano"
+            or (deepinfra and model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b")))
+
+
+def explain(settings):
+    return (settings.get("LLM_LOG_DIR", "").lower() != "off"
+            and settings.get("LLM_EXPLAIN", "true").lower() in ("1", "true", "yes"))
+
+
+def _provider_info(choice, entry, secret):
+    """Записываем только опубликованную сводку. Сырые и подписанные блоки не копируем."""
+    finish = getattr(choice, "finish_reason", None)
+    if finish in ("stop", "length", "tool_calls", "content_filter", "error"):
+        entry["finish"] = finish
+    details = getattr(choice.message, "reasoning_details", None)
+    if not isinstance(details, list):
+        return
+    for item in details:
+        if isinstance(item, dict) and item.get("type") == "reasoning.summary":
+            summary = safe_text(item.get("summary"), secret)
+            if summary:
+                entry["provider_summary"] = summary
+                return
 
 
 def chat(client, messages, settings, tools, report, *, response_schema=None, plain=False):
@@ -103,8 +129,12 @@ def chat(client, messages, settings, tools, report, *, response_schema=None, pla
     extra = {}
     if provider:
         extra["provider"] = {"only": [provider], "allow_fallbacks": False}
+    effort = "off"
     if reasoning:
-        extra["reasoning"] = {"effort": "low", "exclude": True}
+        effort = settings.get("OPENROUTER_REASONING_EFFORT", "low").lower()
+        if effort not in ("low", "medium", "high"):
+            raise ModelError("OPENROUTER_REASONING_EFFORT допускает low, medium или high.")
+        extra["reasoning"] = {"effort": effort, "exclude": not explain(settings)}
 
     options = {}
     if not tools and not plain and supports_schema(settings) and response_schema is not None:
@@ -119,9 +149,13 @@ def chat(client, messages, settings, tools, report, *, response_schema=None, pla
         options["tool_choice"] = "none" if report.get("final_only") else "auto"
     report["params"] = (
         f"response_format={options.get('response_format', {}).get('type', 'off')} "
-        f"reasoning={'low' if reasoning else 'off'} tools={bool(tools)} max_tokens={max_tokens}"
+        f"reasoning={effort} tools={bool(tools)} max_tokens={max_tokens}"
     )
     report["requests"] += 1
+    entry = dict(request=report["requests"], tools_enabled=bool(tools), effort=effort,
+                 format=options.get("response_format", {}).get("type", "text"),
+                 provider_summary=None)
+    report.setdefault("calls", []).append(entry)
     # Translate individual HTTP failures here so a bounded repair does not close the client.
     from openai import APIStatusError
 
@@ -141,6 +175,10 @@ def chat(client, messages, settings, tools, report, *, response_schema=None, pla
     if not hasattr(response, "choices"):
         raise ModelError("Сервер вернул не JSON. Проверь OPENROUTER_URL и прокси.")
     _record_usage(response.usage, report)
+    for key in ("prompt_tokens", "completion_tokens", "cost"):
+        value = getattr(response.usage, key, None)
+        if type(value) in (int, float):
+            entry[key] = value
     if getattr(response, "error", None):
         raise api_error(response.error)
     if (
@@ -150,6 +188,8 @@ def chat(client, messages, settings, tools, report, *, response_schema=None, pla
     ):
         raise ModelError("В ответе OpenRouter отсутствует choices[0].")
     choice = response.choices[0]
+    if explain(settings):
+        _provider_info(choice, entry, settings["OPENROUTER_API_KEY"])
     if getattr(choice, "error", None):
         raise api_error(choice.error)
 

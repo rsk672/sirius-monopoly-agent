@@ -21,10 +21,11 @@ if not log.handlers:
 class ModelError(Exception):
     """Безопасное пояснение игроку и отдельная деталь для терминала."""
 
-    def __init__(self, reason, detail="", *, category=None):
+    def __init__(self, reason, detail="", *, category=None, retry_after=None):
         super().__init__(reason)
         self.detail = detail
         self.category = category
+        self.retry_after = retry_after
 
 
 def safe_text(value, key=""):
@@ -135,9 +136,12 @@ def api_error(error, status=200, retry=None):
     category = None
     if code == 400 or status == 400:
         hint, detail, category = _bad_request(error)
+    delay = 3 if code == 429 and not retry else None
     if retry and re.fullmatch(r"[0-9]{1,8}", retry):
         hint += f" Повтори запрос через {retry} с."
-    return ModelError(f"{label}. {hint}", detail, category=category)
+        if code == 429 and int(retry) <= 15:
+            delay = int(retry)
+    return ModelError(f"{label}. {hint}", detail, category=category, retry_after=delay)
 
 
 def provider_diagnostic(detail):

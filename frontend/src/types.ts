@@ -28,7 +28,6 @@ export type LLMStats = {
   model_decisions: number;
   local_decisions: number;
   tool_calls: number;
-  fallback_count: number;
   budget_exhaustions: number;
   result: string | null;
 };
@@ -106,8 +105,6 @@ export type BotConfig = {
   reserve?: number;
   use_tools?: boolean;
   reconsider_auctions?: boolean;
-  llm_debt?: boolean;
-  llm_redeem?: boolean;
   max_requests?: number;
   max_calls_per_decision?: number;
 };
@@ -137,7 +134,6 @@ export type Standing = {
   llm_model_decisions?: number;
   llm_local_decisions?: number;
   llm_tool_calls?: number;
-  llm_fallback_count?: number;
   llm_budget_exhaustions?: number;
   llm_games?: (LLMStats & { game_id: number; seed: number; rounds: number; place: number })[];
 };

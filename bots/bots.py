@@ -43,8 +43,9 @@ class BotConfig:
             raise ValueError("Проверьте параметры бота.")
         params = self.params.copy()
         if self.code == "llm":
-            # В смешанной партии форма присылает один резерв для всех соперников.
-            params.pop("reserve", None)
+            # Резерв от общей формы и прежние флаги из старых TOML не нужны агенту.
+            for key in ("reserve", "llm_debt", "llm_redeem"):
+                params.pop(key, None)
         strategy = BOTS[self.code]["bot_class"](**params)
         return Bot(seat, self.name, seed, strategy)
 

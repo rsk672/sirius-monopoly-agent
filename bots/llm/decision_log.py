@@ -13,12 +13,12 @@ class DecisionLog:
         self.path = None
         self.number = 0
 
-    def write(self, game, report, action, fallback):
+    def write(self, game, report, action):
         if self.directory is None:
             return
 
         self.number += 1
-        source = "llm" if report["requests"] else "python"
+        source = "llm" if report["requests"] or action is None else "python"
         row = {
             "decision": self.number,
             "seed": game.seed,
@@ -26,22 +26,24 @@ class DecisionLog:
             "phase": game.phase,
             "player": game.actor.id,
             "cash": game.actor.cash,
-            "source": "fallback" if fallback else source,
-            "fallback": fallback,
+            "source": source,
+            "status": "failed" if action is None else "selected",
+            "fallback": False,  # Совместимость с предыдущими выгрузками.
             "available_tools": report.get("available_tools", []),
             "tool_calls": [
-                {"name": call["tool"], "arguments": call["args"], "result": call["result"]}
+                {"request": call.get("request"), "name": call["tool"],
+                 "arguments": call["args"], "result": call["result"]}
                 for call in report.get("tool_results", [])
             ],
             "action": action,
         }
         # Только проверенные поля. Не копируем настройки, сообщения модели и заголовки API.
-        for key in ("requests", "requests_used", "repair_reason", "error", "skipped",
-                    "model", "provider", "cost", "prompt_tokens", "completion_tokens", "ms",
+        for key in ("requests", "requests_used", "repair_reason", "short_retry", "error", "skipped",
+                    "model", "provider", "style", "cost", "prompt_tokens", "completion_tokens", "ms",
                     "reasoning_tokens", "token_limit",
                     "model_action", "previous_offer_by_lot", "exceptions_lot_buyer_max",
-                    "rejected_tool", "blocked_fallback_trade", "sale_check", "building_hint", "opening_cap",
-                    "memory", "note", "feedback"):
+                    "rejected_tool", "previous_limit",
+                    "memory", "note", "feedback", "explanation", "context", "calls", "issues"):
             if key in report:
                 row[key] = report[key]
         if game.phase == "reply":
@@ -58,7 +60,8 @@ class DecisionLog:
                 folder = mkdtemp(prefix=f"seed-{game.seed}-p{game.actor.id}-", dir=self.directory)
                 self.path = Path(folder) / "decisions.jsonl"
                 log.info("Журнал решений агента · %s", self.path)
-            with self.path.open("a", encoding="utf-8") as file:
+            dest = self.path if action is not None else self.path.with_name("failed_decisions.jsonl")
+            with dest.open("a", encoding="utf-8") as file:
                 file.write(json.dumps(row, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n")
         except (OSError, ValueError, TypeError) as err:
             self.directory = None

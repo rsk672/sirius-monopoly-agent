@@ -10,7 +10,7 @@ const descriptions: Record<string,string> = {
   experienced: 'Собирает районы, блокирует соперников и оценивает доходность строительства.',
   math: 'Считает вероятности попадания, ожидаемую ренту и ценность покупок, торгов и стройки.',
   random: 'Выбирает случайное действие без учёта резерва.',
-  llm: 'Через OpenRouter планирует покупки, торги, сделки, стройку и залоги. Каждые 10 раундов пересматривает резерв. Без ключа играет локально.',
+  llm: 'Через OpenRouter планирует покупки, торги, сделки, стройку и залоги. Нужен ключ API. При ошибке можно повторить ход.',
 };
 
 export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy:boolean; onStart:(options:Requests['new'])=>void}) {
@@ -79,7 +79,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
           )}
         </div>
         <button className="primary" disabled={busy}>
-          {busy && selectedBots.includes('llm') ? 'ИИ выбирает резерв…' : 'Начать партию →'}
+          {busy && selectedBots.includes('llm') ? 'Начинаем партию…' : 'Начать партию →'}
         </button>
       </div>
     </form>

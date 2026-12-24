@@ -1,13 +1,11 @@
 """Исполнитель решений: технические шаги локальны, стратегию выбирает агент."""
 
 from time import monotonic
-from bots.experienced_bot import ExperiencedBot
 from bots.llm import agent
 from bots.llm.decision_log import DecisionLog
 from bots.llm.memory import Memory
-from bots.llm.tools import evaluate_trade, opening_limit
 from bots.llm.diagnostics import ModelError, log, safe_text, provider_diagnostic
-from bots.llm.state import forced_action, menu, resolve, snapshot
+from bots.llm.state import forced_action, menu, snapshot
 
 
 def _count(value, name, minimum):
@@ -26,17 +24,20 @@ class LLMBot:
         max_requests=None,
         max_calls_per_decision=None,
         memory_mode="plan",
+        style=None,
         reconsider_auctions=False,
-        llm_debt=False,
-        llm_redeem=False,
     ):
         self.settings = agent.settings()
+        if style is None:
+            style = self.settings.get("LLM_STYLE", "")
+        if not isinstance(style, str) or len(style) > 400:
+            raise ValueError("Стиль игры должен быть строкой до 400 символов.")
+        self.style = safe_text(style.strip(), self.settings["OPENROUTER_API_KEY"])
         self.memory = Memory(memory_mode)
         self.feedback = None
         self.decision_log = DecisionLog(self.settings.get("LLM_LOG_DIR", "logs/llm"))
-        for v in (reconsider_auctions, llm_debt, llm_redeem):
-            if type(v) is not bool:
-                raise ValueError("Экспериментальные переключатели должны быть true или false.")
+        if type(reconsider_auctions) is not bool:
+            raise ValueError("reconsider_auctions должен быть true или false.")
         if use_tools is not None and type(use_tools) is not bool:
             raise ValueError("use_tools должен быть true или false.")
         self.use_tools = (
@@ -56,21 +57,19 @@ class LLMBot:
             "max_calls_per_decision",
             1,
         )
-        self.llm_debt = llm_debt
-        self.llm_redeem = llm_redeem
         self.reconsider_auctions = reconsider_auctions
-        self.fallback_bot = ExperiencedBot()
         self.requests_used = self.failed_requests = self.model_decisions = self.local_decisions = 0
         self.tool_calls = self.fallback_count = self.budget_exhaustions = 0
         self.last_diagnostic = None
         self._auction = None
-        self._opening_cap = 0
         self._cap = None
         self._reconsidered = False
 
     def start_game(self, game, player):
         self.memory = Memory(self.memory.mode)
         self.feedback = None
+        self._auction = self._cap = None
+        self._reconsidered = False
 
     def _local(self, game, action, reason):
         self.local_decisions += 1
@@ -105,12 +104,18 @@ class LLMBot:
                 return None
             try:
                 state = snapshot(game)
+                if self.style:
+                    state["_style"] = self.style
+                    report["style"] = self.style
                 context = self.memory.context(game, self.feedback)
                 if context:
                     state["memory"] = context
                     report["memory"] = context
-                if game.phase == "auction" and self._reconsidered:
-                    state["previous_limit"] = self._cap
+                    if self.memory.samples:
+                        # Полный журнал нужен только инструментам. В запрос попадут сводки.
+                        state["_samples"] = tuple(self.memory.samples.values())
+                if game.phase == "auction" and self._cap is not None:
+                    state["previous_limit"] = report["previous_limit"] = self._cap
                 result = agent.decide(
                     state,
                     options,
@@ -157,125 +162,56 @@ class LLMBot:
             report.update(requests_used=self.requests_used, ms=round(1000 * (monotonic() - start)))
             self.last_diagnostic = report
 
-    def _fallback(self, game, options):
-        self.fallback_count += 1
-        action = self.fallback_bot.choose_action(game)
-        # Резервный бот не знает о нашей памяти. Не отправляем старую цену повторно.
-        if game.phase == "roll" and action["type"] in ("offer", "sell"):
-            command = dict(action)
-            command["action"] = command.pop("type")
-            try:
-                resolve(command, options)
-            except ValueError:
-                self.last_diagnostic["blocked_fallback_trade"] = action
-                return {"type": "roll"}
-        return action
+    def _ask(self, game, options):
+        decision = self._model(game, options)
+        if decision is None:
+            self.decision_log.write(game, self.last_diagnostic, None)
+            reason = self.last_diagnostic.get("error") or self.last_diagnostic.get("skipped")
+            raise ValueError(f"Ход не сделан. {reason or 'Нет ответа модели.'}")
+        return decision
 
     def _bid(self, game):
-        a = game.auction
-        if a is not self._auction:
-            self._auction = a
-            self._opening_cap = opening_limit(snapshot(game))
-            self._cap = None
+        """Первое решение всегда у модели. Ставки исполняют только её поручение."""
+        auction = game.auction
+        if auction is not self._auction:
+            self._auction, self._cap = auction, None
             self._reconsidered = False
-        if a["bid"] >= game.actor.cash:
-            return self._local(game, {"type": "pass"}, "Нельзя повысить ставку.")
-        if self._cap is None and a["bid"] < self._opening_cap:
-            action = self._bid_within_cap(a, self._opening_cap)
-            return self._local(game, action, "Начальная ставка с запасом на ренту.")
-        review = (
-            self._cap is not None
-            and self.reconsider_auctions
-            and not self._reconsidered
-            and a["bid"] >= self._cap
-        )
+        review = (self.reconsider_auctions and self._cap is not None
+                  and not self._reconsidered and auction["bid"] >= self._cap)
         if self._cap is None or review:
-            if review:
-                self._reconsidered = True
-            choice = self._model(game, menu(game))
-            if choice is None:
-                # На весь оставшийся аукцион берём ровно потолок резервного бота.
-                self.fallback_count += 1
-                self._cap = min(
-                    game.actor.cash, self.fallback_bot._max_bid(game, game.actor, a["lot"])
-                )
-            else:
-                self._cap = choice.get("amount", 0)
-            return self._bid_within_cap(a, self._cap)
-        return self._local(game, self._bid_within_cap(a, self._cap), "Шаг в пределах потолка.")
+            choice = self._ask(game, menu(game))
+            self._reconsidered = review
+            self._cap = choice.get("amount", 0)
+            return self._bid_within_cap(auction, self._cap)
+        move = self._bid_within_cap(auction, self._cap)
+        return self._local(game, move, f"Исполнение лимита модели {self._cap}.")
 
     @staticmethod
     def _bid_within_cap(auction, cap):
         if auction["bid"] >= cap:
             return {"type": "pass"}
-        amount = min(auction["bid"] + 10, cap)
-        return {"type": "bid", "amount": amount}
+        return {"type": "bid", "amount": min(auction["bid"] + 10, cap)}
 
     def choose_action(self, game):
         response = self.memory.observe(game)
         if response:
             self.feedback = response
-        previous_fallbacks = self.fallback_count
-        action = self._choose_action(game)
-        fallback = self.fallback_count > previous_fallbacks
-        report = self.last_diagnostic
-        if response:
-            report["feedback"] = response
-        # Согласие на покупку и реальный переход собственности — разные события.
-        if not fallback and report.get("model_action"):
-            self.feedback = None
-            if action == report["model_action"] or (game.phase == "auction" and action["type"] == "bid"):
-                self.memory.remember(game, action, report.get("note", {}))
-            else:
-                report.pop("note", None)
         if game.phase == "auction":
-            self.last_diagnostic["opening_cap"] = self._opening_cap
-        self.decision_log.write(game, self.last_diagnostic, action, fallback)
-        return action
-
-    def _check_sale(self, game, options, action):
-        """Проверяем итоговую цену продавца, даже если модель считала другую сделку."""
-        kind = action["type"]
-        if kind == "sell":
-            args = dict(lot=action["lot"], player=action["buyer"], price=action["price"])
-        elif kind in ("accept", "counter") and game.trade["to"] == game.actor.id:
-            args = dict(price=action.get("price", game.trade["price"]))
+            action = self._bid(game)
         else:
-            return action
-
-        facts = evaluate_trade(snapshot(game), options, game.trade_history, **args)
-        blocked = facts["price"] < facts["min_sale_price"]
-        self.last_diagnostic["sale_check"] = dict(
-            lot=facts["lot"], buyer=facts["buyer"], price=facts["price"],
-            seller_capital_delta=facts["seller_capital_delta"], blocked=blocked,
-            min_sale_price=facts["min_sale_price"],
-        )
-        if blocked:
-            return {"type": "roll" if kind == "sell" else "reject"}
+            options = menu(game)
+            forced = forced_action(options)
+            if forced is not None:
+                action = self._local(game, forced, "Единственный вариант.")
+            else:
+                action = self._ask(game, options)
+        report = self.last_diagnostic
+        if self.feedback:
+            report["feedback"] = self.feedback
+        if report.get("model_action"):
+            self.feedback = None
+            self.memory.remember(game, action, report.get("note", {}))
+        if report.get("model_action") or game.phase != "auction":
+            self.memory.record(game, report.get("model_action", action))
+        self.decision_log.write(game, report, action)
         return action
-
-    def _choose_action(self, game):
-        phase = game.phase
-        if phase == "auction":
-            return self._bid(game)
-        if (phase == "debt" and not self.llm_debt) or (phase == "transfer" and not self.llm_redeem):
-            return self._local(
-                game, self.fallback_bot.choose_action(game), "Долг или залог: локальное правило."
-            )
-        if phase == "roll" and not self.llm_redeem and "redeem" in game.actions():
-            b, p = self.fallback_bot, game.actor
-            cash = b._reserve(game, p)
-            lot = b._pick_redeem(game, p, min(cash, 50), complete_only=True)
-            # Не тратим деньги на одиночный участок перед возможной стройкой.
-            if lot is None and "build" not in game.actions():
-                lot = b._pick_redeem(game, p, cash, complete_only=False)
-            if lot is not None:
-                return self._local(game, {"type": "redeem", "lot": lot}, "Локальный выкуп залога.")
-        opts = menu(game, llm_debt=self.llm_debt, llm_redeem=self.llm_redeem)
-        forced = forced_action(opts)
-        if forced is not None:
-            return self._local(game, forced, "Единственный вариант.")
-        choice = self._model(game, opts)
-        if choice is None:
-            choice = self._fallback(game, opts)
-        return self._check_sale(game, opts, choice)

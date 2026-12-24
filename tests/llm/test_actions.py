@@ -5,14 +5,30 @@ import unittest
 from copy import deepcopy
 
 from engine import BOARD, GROUPS, Game, Player
-from bots.llm.prompts import instructions
+from bots.llm.prompts import final_check, instructions
 from bots.llm.state import menu, public_actions, public_view, resolve, snapshot
-from bots.llm.tools import building_hint, run, schemas
+from bots.llm.tools import run, schemas
 
 
 class StateTests(unittest.TestCase):
     def setUp(self):
         self.game = Game([Player(0, "Alpha"), Player(1, "Beta")])
+
+    def test_round_count_never_appears_as_the_auction_command(self):
+        g = self.game
+        g.phase = "auction"
+        g.auction = dict(lot=23, bid=30, leader=1, next=0, dropped=[False, False])
+        s = snapshot(g)
+        s["limit"] = 100
+        view = public_view(s)
+        self.assertNotIn("limit", view)
+        self.assertEqual(view["final_round"], 100)
+        self.assertEqual(view["race"]["rounds_after"], 100 - g.round)
+        choices = menu(g)
+        self.assertEqual(choices["limit"]["amount"], [31, g.actor.cash])
+        for price in (31, 100, 195):
+            self.assertEqual(resolve(dict(action="limit", amount=price), choices)["amount"], price)
+        self.assertIn(f"Номинал актива {BOARD[23].price}", instructions(s, choices))
 
     def test_race_tracks_missing_lots_and_strongest_live_rival(self):
         g = Game([Player(i, str(i)) for i in range(4)])
@@ -107,12 +123,11 @@ class StateTests(unittest.TestCase):
         self.assertEqual(g.owners[1], -1)
         self.assertNotEqual(g.actor.cash, 0)
 
-    def test_redeem_experiment_only_when_enabled(self):
+    def test_mortgaged_lot_can_be_redeemed(self):
         g = self.game
         g.owners[1] = 0
         g.mortgaged[1] = True
-        self.assertNotIn("redeem", menu(g))
-        self.assertIn("redeem", menu(g, llm_redeem=True))
+        self.assertIn("redeem", menu(g))
 
     def test_order_does_not_change_action(self):
         g = self.game
@@ -170,6 +185,21 @@ class StateTests(unittest.TestCase):
             "nominal_by_lot": {11: 140}, "previous_offer_by_lot": {11: 140},
         })
         self.assertEqual(view["sell"]["exceptions_lot_buyer_max"], [[3, 1, 119]])
+
+    def test_invalid_offer_and_sale_explain_actual_bounds_without_changing_the_action(self):
+        g = self.game
+        g.owners[1], g.owners[3] = 1, 0
+        g.actor.cash = 112
+        self.assertTrue(g.apply(dict(type="offer", lot=1, price=109)))
+        self.assertTrue(g.apply(dict(type="reject")))
+        opts = menu(g)
+        for price in (109, 113):
+            with self.assertRaisesRegex(ValueError, "от 110 до 112"):
+                resolve(dict(action="offer", lot=1, price=price), opts)
+        self.assertEqual(resolve(dict(action="offer", lot=1, price=111), opts)["price"], 111)
+        with self.assertRaisesRegex(ValueError, f"от 1 до {g.players[1].cash}"):
+            resolve(dict(action="sell", lot=3, buyer=1, price=g.players[1].cash + 1), opts)
+        self.assertEqual(resolve(dict(action="roll"), opts), dict(type="roll"))
 
     def test_repeated_offer_shows_only_real_exceptions_to_cash_limit(self):
         g = self.game
@@ -241,7 +271,7 @@ class ToolTests(unittest.TestCase):
             g.players[1].pos = pos
             s = snapshot(g)
             opts = menu(g)
-            self.assertNotIn("hits_out_of_36", building_hint(s, opts))
+            self.assertNotIn("hint", public_actions(opts, s)["build"])
             choices = run("compare_buildings", {}, s, opts, [])
             self.assertEqual([x["hits_out_of_36"][1] for x in choices], counts)
             self.assertEqual([x["rent_after"] for x in choices], [70, 70, 80])
@@ -257,7 +287,7 @@ class ToolTests(unittest.TestCase):
         s["round"] = s["limit"]
         choices = run("compare_buildings", {}, s, menu(g), [])
         self.assertEqual([x["hits_out_of_36"] for x in choices], [{2: 1}, {2: 1}, {2: 0}])
-        self.assertNotIn("lot", building_hint(s, menu(g)))
+        self.assertEqual({r["lot"] for r in choices}, {16, 18, 19})
 
     def test_minimum_bid_can_complete_a_street_without_taking_cash_risk(self):
         g = Game([Player(0, "A"), Player(1, "B")])
@@ -334,16 +364,53 @@ class ToolTests(unittest.TestCase):
                 self.assertEqual(fact[role + "_cash"], p.cash)
                 self.assertEqual(fact[role + "_capital_delta"], g.worth(p) - initial[p.id])
 
-    def test_hint_protects_cash_and_never_uses_an_illegal_lot(self):
+    def test_no_hidden_cash_floor_and_no_illegal_lot(self):
         g = Game([Player(0, "A"), Player(1, "B")])
-        g.actor.pos = 11
         g.owners[1] = g.owners[3] = 0
         g.actor.cash = 199
-        self.assertEqual(building_hint(snapshot(g), menu(g)), {"reserve": 150})
-        g.actor.cash = 200
-        self.assertEqual(building_hint(snapshot(g), menu(g))["cash_after"], 150)
+        data = run("compare_buildings", {}, snapshot(g), menu(g), [])
+        self.assertEqual({r["lot"] for r in data}, {1, 3})
+        self.assertEqual({r["cash_after"] for r in data}, {149})
         g.levels[3] = 1
-        self.assertEqual(building_hint(snapshot(g), menu(g))["lot"], 1)
+        data = run("compare_buildings", {}, snapshot(g), menu(g), [])
+        self.assertEqual([r["lot"] for r in data], [1])
+
+    def test_sale_scenario_matches_real_construction_and_keeps_accept_legal(self):
+        g = Game([Player(0, "A"), Player(1, "B")])
+        g.owners[39], g.owners[37] = 0, 1
+        g.active = 1
+        g.actor.cash = 938
+        self.assertTrue(g.apply(dict(type="offer", lot=39, price=400)))
+        s = snapshot(g)
+        offers = menu(g)
+        facts = run("evaluate_trade", dict(price=400), s, offers, g.trade_history)
+        self.assertEqual(facts["buyer_cash"], 538)
+        self.assertEqual(facts["seller_capital_delta"], 0)
+        self.assertEqual(facts["possible_build"], dict(
+            houses_on_street=2, max_houses_on_this_lot=1, cost=400, possible_rent_here=200,
+        ))
+        other = run("evaluate_trade", dict(price=800), s, offers, g.trade_history)
+        self.assertNotIn("possible_build", other)
+        results = [dict(tool="evaluate_trade", result=t) for t in (other, facts)]
+        self.assertIn("другой цены", final_check(s, results[:1]))
+        self.assertIn("200 за попадание", final_check(s, results))
+        self.assertEqual(s, snapshot(g))
+        self.assertTrue(g.apply(resolve(dict(action="accept"), offers)))
+        for i in [39, 37]:
+            self.assertTrue(g.apply(dict(type="build", lot=i)))
+        self.assertEqual(g.actor.cash, 138)
+        self.assertEqual(g.rent(39), 200)
+
+    def test_no_construction_for_incomplete_or_mortgaged_street(self):
+        g = Game([Player(0, "A"), Player(1, "B")])
+        g.owners[39] = 0
+        g.active = 1
+        self.assertTrue(g.apply(dict(type="offer", lot=39, price=400)))
+        for owner, mortgage in [(-1, False), (1, True)]:
+            g.owners[37] = owner
+            g.mortgaged[37] = mortgage
+            result = run("evaluate_trade", dict(price=400), snapshot(g), menu(g), g.trade_history)
+            self.assertNotIn("possible_build", result)
 
     def test_sale_and_building(self):
         g = Game([Player(0, "A"), Player(1, "B")])

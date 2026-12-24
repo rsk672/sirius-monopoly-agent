@@ -5,7 +5,12 @@ from engine import BOARD, GROUPS, ROUND_LIMIT, TRADE_LIMIT
 
 def snapshot(game):
     """Только публичные данные. Для расчётов оставляем удобные массивы движка."""
+    sales = {}
+    for key, price in game.sent_trades.items():
+        if len(key) == 3 and key[0] == game.actor.id:
+            sales.setdefault(key[1], {})[key[2]] = price
     return dict(
+        prior_sale_prices=sales,
         me=game.actor.id,
         active=game.active,
         round=game.round,
@@ -14,6 +19,7 @@ def snapshot(game):
         dice=list(game.dice or ()),
         doubles=game.doubles,
         stock=game.stock(),
+        build_sites=game.build_sites(game.actor),
         trades_left=TRADE_LIMIT - game.trade_count,
         players=[
             dict(id=p.id, pos=p.pos, cash=p.cash, capital=game.worth(p),
@@ -34,23 +40,12 @@ def snapshot(game):
     )
 
 
-STREET_PREMIUM_PERCENT = 50
-
-
 def completes_street(s, buyer, lot):
     """Только цветовые группы дают право строить дома."""
     tile = BOARD[lot]
     return tile.kind == "lot" and all(
         s["owners"][i] == buyer for i in GROUPS[tile.group] if i != lot
     )
-
-
-def sale_minimum(s, buyer, lot):
-    """Порог стратегии продавца. У движка и других игроков свои правила."""
-    tile = BOARD[lot]
-    book = tile.price - (tile.mortgage + tile.interest if s["mortgaged"][lot] else 0)
-    premium = tile.price * STREET_PREMIUM_PERCENT // 100 if completes_street(s, buyer, lot) else 0
-    return book + premium
 
 
 def first_house_budget(s, lot, price):
@@ -93,8 +88,13 @@ def race_view(s):
 
 def public_view(s):
     """Названия колонок отправляем один раз. Номера клеток совпадают с движком."""
-    view = {k: v for k, v in s.items() if k not in ("owners", "levels", "mortgaged", "rent")
-            and v is not None}
+    # limit(amount) — команда аукциона. Не называем так же число раундов.
+    view = {
+        ("final_round" if k == "limit" else k): v
+        for k, v in s.items()
+        if not k.startswith("_") and v is not None
+        and k not in ("owners", "levels", "mortgaged", "rent", "prior_sale_prices", "dice", "build_sites")
+    }
     view["race"] = race_view(s)
     view["columns"] = ["lot", "kind", "group", "owner", "price", "rent", "level",
                        "mortgaged", "build_cost", "rents_0_to_5", "mortgage", "interest"]
@@ -120,7 +120,6 @@ def public_view(s):
                              buyer=deal["from"], seller=deal["to"],
                              my_role="buyer" if s["me"] == deal["from"] else "seller")
         if deal["to"] == s["me"]:
-            view["trade"]["min_sale_price"] = sale_minimum(s, deal["from"], i)
             view["trade"]["buyer_completes_street"] = completes_street(s, deal["from"], i)
     return view
 
@@ -134,55 +133,23 @@ FIELDS = {
 }
 
 
-# Ограничение стратегии LLM. Общие правила и поведение других игроков не меняются.
-TRADE_MEMORY_ROUNDS = 3
-
-
-def declined_prices(game):
-    """Пределы для повторного торга с тем же соперником за тот же участок."""
-    bids, asks = {}, {}
-    me = game.actor.id
-    history = game.trade_history
-    # В движке одновременно открыта только одна сделка. Ответ идёт сразу за предложением.
-    for quote, answer in zip(history, history[1:]):
-        if game.round - answer["round"] > TRADE_MEMORY_ROUNDS:
-            continue
-        lot = answer["lot"]
-        if answer["type"] == "accept":
-            # При смене владельца переговоры за этот участок начинаются заново.
-            bids = {key: price for key, price in bids.items() if key[1] != lot}
-            asks = {key: price for key, price in asks.items() if key[1] != lot}
-            continue
-        if answer["type"] not in ("reject", "counter"):
-            continue
-        if quote["type"] == "offer" and quote["buyer"] == me:
-            key = (quote["seller"], lot)
-            bids[key] = max(bids.get(key, 0), quote["price"])
-        elif quote["type"] in ("sell", "counter") and quote["seller"] == me:
-            key = (quote["buyer"], lot)
-            asks[key] = min(asks.get(key, quote["price"]), quote["price"])
-    return bids, asks
-
-
-def menu(game, *, llm_debt=False, llm_redeem=False):
-    """Тип действия → допустимые параметры. Пустой словарь означает ход без параметров."""
+def menu(game):
+    """Все допустимые варианты по правилам движка. История не меняет цены и доступность."""
     p = game.actor
-    bids, asks = declined_prices(game) if game.phase == "roll" else ({}, {})
     out = {}
     for k in game.actions():
         if k == "bid":
             if game.auction["bid"] < p.cash:
                 out["limit"] = {"amount": [game.auction["bid"] + 1, p.cash]}
         elif k in ("sell_group", "sell_building", "mortgage", "redeem"):
-            if (k == "redeem" and llm_redeem) or (k != "redeem" and game.phase == "debt" and llm_debt):
-                out[k] = {"lot_to_bank_amount": game.bank_options()[k]}
+            out[k] = {"lot_to_bank_amount": game.bank_options()[k]}
         elif k == "build":
             out[k] = {"lots": game.developable(p)}
         elif k == "offer":
             prices = {}
             for i in game.sale_lots(p):
                 key = (game.owners[i], i)
-                low = max(game.sent_trades.get(key, 0), bids.get(key, 0)) + 1
+                low = game.sent_trades.get(key, 0) + 1
                 high = game.trade_limit(p, i)
                 if low <= high:
                     prices[i] = [low, high]
@@ -196,8 +163,6 @@ def menu(game, *, llm_debt=False, llm_redeem=False):
                     if other == p or other.out:
                         continue
                     high = game.trade_limit(other, i)
-                    if (other.id, i) in asks:
-                        high = min(high, asks[other.id, i] - 1)
                     previous = game.sent_trades.get((p.id, i, other.id))
                     if previous is not None:
                         high = min(high, previous - 1)
@@ -256,16 +221,14 @@ def public_actions(options, state):
         lots = options["sell"]["max_price_by_lot_then_buyer"]
         buyers = sorted({buyer for limits in lots.values() for buyer in limits})
         selling = {"nominal_by_lot": {i: BOARD[i].price for i in lots}, "buyers": buyers}
+        last = {i: b for i, limits in lots.items() for b in limits if completes_street(state, b, i)}
+        if last:
+            selling["completes_street_for_buyer_by_lot"] = last
         # 0 означает, что этому покупателю данный участок сейчас продать нельзя.
         special = [[i, b, limits.get(b, 0)] for i, limits in lots.items() for b in buyers
                    if limits.get(b, 0) != state["players"][b]["cash"]]
         if special:
             selling["exceptions_lot_buyer_max"] = special
-        # За один участок разным покупателям можно назвать разную цену.
-        premium = [[i, b, sale_minimum(state, b, i)] for i, limits in lots.items()
-                   for b in limits if completes_street(state, b, i)]
-        if premium:
-            selling["street_lot_buyer_min"] = premium
         actions["sell"] = selling
     return actions
 
@@ -284,17 +247,21 @@ def resolve(reply, options):
         bounds = limits["price_by_lot"].get(lot)
         if not bounds:
             raise ValueError("Этот участок сейчас нельзя купить у другого игрока.")
-        if reply["price"] < bounds[0] and bounds[0] > 1:
-            raise ValueError(
-                f"За участок №{lot} уже предлагали {bounds[0] - 1}. Продавец отказался. "
-                "Если причин повышать цену нет, выбери roll."
-            )
         if not bounds[0] <= reply["price"] <= bounds[1]:
-            raise ValueError("Проверь участок и диапазон цены покупки.")
+            previous = f"Уже предлагали {bounds[0] - 1}. " if bounds[0] > 1 else ""
+            raise ValueError(
+                f"Покупка №{lot}. {previous}Допустимый диапазон цен от {bounds[0]} до {bounds[1]} включительно. "
+                "Можно выбрать другое доступное действие."
+            )
     elif kind == "sell":
         high = limits["max_price_by_lot_then_buyer"].get(lot, {}).get(reply["buyer"], 0)
+        if not high:
+            raise ValueError("Участок недоступен для продажи этому покупателю.")
         if not 1 <= reply["price"] <= high:
-            raise ValueError("Проверь свой участок, покупателя и цену продажи.")
+            raise ValueError(
+                f"Продажа №{lot} игроку {reply['buyer']}. Допустимый диапазон цен от 1 до {high} включительно. "
+                "Можно выбрать другое доступное действие."
+            )
     elif kind in ("counter", "limit"):
         field = fields[0]
         low, high = limits[field]

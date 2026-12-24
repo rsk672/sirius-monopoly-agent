@@ -18,6 +18,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
   const [codes, setCodes] = useState(() => Array<string>(4).fill(Object.keys(catalog.bots)[0]));
   const [games, setGames] = useState(25);
   const [busy, setBusy] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [rows, setRows] = useState<Standing[]>([]);
   const [error, setError] = useState('');
   const seats = Array.from({ length: count }, (_, i) => i);
@@ -31,8 +32,6 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
         const tools = form.get('llm_tools' + i);
         if (tools === 'true' || tools === 'false') config.use_tools = tools === 'true';
         config.reconsider_auctions = form.has('reconsider_auctions' + i);
-        config.llm_debt = form.has('llm_debt' + i);
-        config.llm_redeem = form.has('llm_redeem' + i);
         const budget = form.get('max_requests' + i);
         if (budget !== null && budget !== '') config.max_requests = Number(budget);
       } else if (usesManualReserve(codes[i])) {
@@ -103,9 +102,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
                   <input name={'max_requests' + i} type="number" min="0" max="999999" step="1" placeholder="Из .env" />
                 </label>
                 <div className="llm-experiments">
-                  <label><input name={'reconsider_auctions' + i} type="checkbox" /> Пересмотр лимита аукциона</label>
-                  <label><input name={'llm_debt' + i} type="checkbox" /> Долги через LLM</label>
-                  <label><input name={'llm_redeem' + i} type="checkbox" /> Выкуп залогов через LLM</label>
+                  <label><input name={'reconsider_auctions' + i} type="checkbox" /> Один пересмотр потолка при перебитой ставке</label>
                 </div>
               </>}
               {usesManualReserve(codes[i]) && (
@@ -143,7 +140,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
       </table>
       {rows.map(row => row.llm_games && <details className="llm-games" key={row.name} open={row.games <= 4}>
         <summary>{row.name} · запросов {row.llm_requests} · с ошибкой {row.llm_errors}</summary>
-        <p>Решений модели {row.llm_model_decisions ?? 0} · локальных {row.llm_local_decisions ?? 0} · инструментов {row.llm_tool_calls ?? 0} · fallback {row.llm_fallback_count ?? 0} · исчерпаний бюджета {row.llm_budget_exhaustions ?? 0}</p>
+        <p>Решений модели {row.llm_model_decisions ?? 0} · локальных {row.llm_local_decisions ?? 0} · инструментов {row.llm_tool_calls ?? 0} · исчерпаний бюджета {row.llm_budget_exhaustions ?? 0}</p>
         <ol>{row.llm_games.map(game => <li key={game.game_id}>
           <div>
             <b>Партия №{game.game_id + 1} · место {game.place}</b>
@@ -152,7 +149,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
           <div>{game.result}</div>
           <div>Запросов {game.requests}<small>С ошибкой {game.errors}</small>
             <small>LLM {game.model_decisions} · Python {game.local_decisions}</small>
-            <small>Tools {game.tool_calls} · fallback {game.fallback_count} · лимит {game.budget_exhaustions}</small></div>
+            <small>Инструментов {game.tool_calls} · лимит {game.budget_exhaustions}</small></div>
         </li>)}</ol>
       </details>)}
     </div>}

@@ -10,4 +10,5 @@ frontend/node_modules/
 tournaments/
 /logs/llm/
 **/decisions.jsonl
+**/failed_decisions.jsonl
 .venv/

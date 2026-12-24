@@ -1,9 +1,8 @@
 """Проверки переговоров агента на публичной истории движка. Сеть не нужна."""
 
 import unittest
-from unittest.mock import patch
 
-from bots.llm.llm_bot import LLMBot
+from bots.llm.prompts import result_guidance
 from bots.llm.state import menu, public_actions, resolve, snapshot
 from bots.llm.tools import run, schemas
 from engine import BOARD, Game, Player
@@ -25,7 +24,7 @@ def trade_schema(g):
 
 
 class Negotiations(unittest.TestCase):
-    def test_same_price_is_blocked_for_three_rounds_only_for_agent(self):
+    def test_prices_reset_between_turns_as_in_engine(self):
         g = table()
         g.owners[11] = 1
         self.assertTrue(g.apply(dict(type="offer", lot=11, price=140)))
@@ -35,13 +34,11 @@ class Negotiations(unittest.TestCase):
             self.assertEqual(g.sent_trades, {})
             self.assertFalse(g.trade_blocked(1, 11, 140))
             opts = menu(g)
-            self.assertEqual(public_actions(opts, snapshot(g))["offer"]["previous_offer_by_lot"], {11: 140})
-            for price in (100, 140):
-                with self.assertRaises(ValueError):
-                    resolve(dict(action="offer", lot=11, price=price), opts)
-                with self.assertRaises(ValueError):
-                    run("evaluate_trade", dict(lot=11, price=price), snapshot(g), opts, g.trade_history)
-            self.assertEqual(resolve(dict(action="offer", lot=11, price=150), opts)["price"], 150)
+            self.assertNotIn("previous_offer_by_lot", public_actions(opts, snapshot(g))["offer"])
+            for price in (100, 140, 150):
+                self.assertEqual(resolve(dict(action="offer", lot=11, price=price), opts)["price"], price)
+                trade = run("evaluate_trade", dict(lot=11, price=price), snapshot(g), opts, g.trade_history)
+                self.assertEqual(trade["recent_prices"], [140])
         next_round(g)
         self.assertEqual(menu(g)["offer"]["price_by_lot"][11][0], 1)
 
@@ -50,7 +47,6 @@ class Negotiations(unittest.TestCase):
         g.owners[1] = g.owners[3] = 0
         self.assertTrue(g.apply(dict(type="sell", lot=1, buyer=1, price=80)))
         self.assertTrue(g.apply(dict(type="reject")))
-        next_round(g)
         opts = menu(g)
         limits = opts["sell"]["max_price_by_lot_then_buyer"]
         self.assertEqual(limits[1][1], 79)
@@ -60,31 +56,31 @@ class Negotiations(unittest.TestCase):
             resolve(dict(action="sell", lot=1, buyer=1, price=80), opts)
         self.assertEqual(resolve(dict(action="sell", lot=1, buyer=2, price=80), opts)["buyer"], 2)
 
-    def test_street_premium_is_per_buyer_and_does_not_change_engine(self):
+    def test_completion_is_information_not_a_price_floor(self):
         g = table(3)
         g.owners[1], g.owners[3] = 1, 0
         opts, s = menu(g), snapshot(g)
         actions = public_actions(opts, s)
-        self.assertEqual(actions["sell"]["street_lot_buyer_min"], [[3, 1, 90]])
+        self.assertNotIn("street_lot_buyer_min", actions["sell"])
         self.assertEqual(actions["offer"]["completes_my_street"], [1])
-        with patch.dict("os.environ", LLM_LOG_DIR="off"):
-            agent = LLMBot(max_requests=0)
-        for buyer, price, expected in [(1, 89, "roll"), (1, 90, "sell"), (2, 60, "sell")]:
-            sale = dict(type="sell", lot=3, buyer=buyer, price=price)
-            with patch.object(agent.fallback_bot, "choose_action", return_value=sale):
-                self.assertEqual(agent.choose_action(g)["type"], expected)
-        self.assertTrue(g.apply(dict(type="sell", lot=3, buyer=1, price=60)))
+        for buyer in (1, 2):
+            fact = run("evaluate_trade", dict(lot=3, player=buyer, price=55), s, opts, [])
+            self.assertEqual(fact["buyer_completes_set"], buyer == 1)
+            self.assertEqual(fact["buyer_can_build_in_group"], buyer == 1)
+            self.assertEqual(fact["rent_if_three_houses_each"] is not None, buyer == 1)
+            self.assertEqual(resolve(dict(action="sell", lot=3, buyer=buyer, price=55), opts)["price"], 55)
+        self.assertTrue(g.apply(dict(type="sell", lot=3, buyer=1, price=55)))
 
-    def test_only_streets_get_a_premium_and_mortgages_reduce_book_value(self):
+    def test_mortgages_reduce_book_value(self):
         g = table()
         g.owners[1], g.owners[3] = 1, 0
         g.mortgaged[3] = True
         g.owners[12], g.owners[28] = 1, 0
-        for lot, minimum in [(3, 90 - BOARD[3].mortgage - BOARD[3].interest),
+        for lot, value in [(3, BOARD[3].price - BOARD[3].mortgage - BOARD[3].interest),
                              (28, BOARD[28].price)]:
             info = run("evaluate_trade", dict(lot=lot, price=100), snapshot(g), menu(g), [])
             self.assertTrue(info["buyer_completes_set"])
-            self.assertEqual(info["min_sale_price"], minimum)
+            self.assertEqual(info["seller_capital_delta"], 100 - value)
 
     def test_counter_remembers_each_sides_own_quote(self):
         g = table()
@@ -93,9 +89,10 @@ class Negotiations(unittest.TestCase):
         self.assertTrue(g.apply(dict(type="counter", price=100)))
         self.assertTrue(g.apply(dict(type="reject")))
         g._advance()
-        self.assertEqual(menu(g)["sell"]["max_price_by_lot_then_buyer"][3][0], 99)
+        self.assertEqual(menu(g)["sell"]["max_price_by_lot_then_buyer"][3][0], g.players[0].cash)
         g._advance()
-        self.assertEqual(menu(g)["offer"]["price_by_lot"][3][0], 61)
+        self.assertEqual(menu(g)["offer"]["price_by_lot"][3][0], 1)
+        self.assertEqual(g.trade_replies[0]["counter"], 100)
 
     def test_transfer_resets_old_negotiation_even_if_lot_returns(self):
         g = table()
@@ -108,22 +105,6 @@ class Negotiations(unittest.TestCase):
         self.assertTrue(g.apply(dict(type="accept")))
         next_round(g)
         self.assertEqual(menu(g)["offer"]["price_by_lot"][11][0], 1)
-
-    def test_budget_fallback_cannot_resend_a_rejected_price(self):
-        g = table()
-        g.owners[11] = 1
-        old = dict(type="offer", lot=11, price=140)
-        self.assertTrue(g.apply(old))
-        self.assertTrue(g.apply(dict(type="reject")))
-        next_round(g)
-        with patch.dict("os.environ", LLM_LOG_DIR="off"):
-            agent = LLMBot(max_requests=0)
-        with patch.object(agent.fallback_bot, "choose_action", return_value=old):
-            self.assertEqual(agent.choose_action(g), {"type": "roll"})
-            self.assertEqual(agent.last_diagnostic["blocked_fallback_trade"], old)
-        g.actor.cash = 140
-        self.assertNotIn("offer", menu(g))
-        self.assertEqual(agent.choose_action(g), {"type": "roll"})
 
     def test_partner_is_inferred_only_when_unambiguous(self):
         g = table()
@@ -138,14 +119,44 @@ class Negotiations(unittest.TestCase):
             run("evaluate_trade", dict(lot=11, price=70, player=0), snapshot(g), menu(g), [])
 
         g = table(3)
-        g.owners[3], g.owners[11] = 0, 2
+        g.owners[3], g.owners[11], g.owners[1] = 0, 2, 1
         self.assertEqual(trade_schema(g)["properties"]["player"]["enum"], [1, 2])
+        before, options = snapshot(g), menu(g)
+        view = public_actions(options, before)
+        self.assertEqual(view["sell"]["completes_street_for_buyer_by_lot"], {3: 1})
+        result = run("evaluate_trade", dict(lot=3, price=60), before, options, [])
+        self.assertNotIn("buyer", result)
+        self.assertEqual(set(result["by_buyer"]), {1, 2})
+        self.assertEqual(result["seller_capital_delta"], 0)
+        self.assertTrue(result["by_buyer"][1]["buyer_can_build_in_group"])
+        self.assertIn("possible_build", result["by_buyer"][1])
+        self.assertFalse(result["by_buyer"][2]["buyer_completes_set"])
+        hint = result_guidance("roll", [dict(tool="evaluate_trade", result=result)])
+        self.assertIn("by_buyer", hint)
+        self.assertNotIn("rent_change", hint)
+        self.assertEqual(before, snapshot(g))
         with self.assertRaises(ValueError):
-            run("evaluate_trade", dict(lot=3, price=60), snapshot(g), menu(g), [])
+            resolve(dict(action="sell", lot=3, price=60), options)
+        for buyer in (1, 2):
+            sale = resolve(dict(action="sell", lot=3, price=60, buyer=buyer), options)
+            self.assertEqual(sale["buyer"], buyer)
         result = run("evaluate_trade", dict(lot=3, price=60, player=2), snapshot(g), menu(g), [])
         self.assertEqual(result["buyer"], 2)
         result = run("evaluate_trade", dict(lot=11, price=140), snapshot(g), menu(g), [])
         self.assertEqual(result["seller"], 2)
+
+    def test_compare_sales_respects_each_limit(self):
+        g = table(3)
+        g.owners[3] = 0
+        g.players[1].cash = 59
+        s, options = snapshot(g), menu(g)
+        result = run("evaluate_trade", dict(lot=3, price=60), s, options, [])
+        self.assertEqual(set(result["by_buyer"]), {2})
+        self.assertNotIn("buyer", result)
+        for args in (dict(price=0), dict(price=100000), dict(price=60, player=1),
+                     dict(price=60, next_lot=1, next_price=60)):
+            with self.assertRaises(ValueError):
+                run("evaluate_trade", dict(lot=3, **args), s, options, [])
 
     def test_prices_in_schemas_follow_the_phase(self):
         g = table()
@@ -162,7 +173,6 @@ class Negotiations(unittest.TestCase):
         self.assertTrue(g.apply(dict(type="offer", lot=11, price=140)))
         self.assertEqual(trade_schema(g)["properties"]["price"]["minimum"], 140)
         self.assertTrue(g.apply(dict(type="reject")))
-        next_round(g)
         self.assertEqual(trade_schema(g)["properties"]["price"]["minimum"], 141)
         g.owners[13] = 1
         price = trade_schema(g)["properties"]["price"]

@@ -1,0 +1,12 @@
+[config]
+round_count = 100
+seed_start = 5300000
+log_round_events = false
+verbose_log = false
+workers = 4
+bots = [
+  { name = "Arena", class = "arena" },
+  { name = "Experienced", class = "experienced" },
+  { name = "Math", class = "math" },
+  { name = "Hunter", class = "hunter" },
+]

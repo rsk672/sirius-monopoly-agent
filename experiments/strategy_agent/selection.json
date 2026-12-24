@@ -1,0 +1,1149 @@
+{
+  "XEM": {
+    "library": [
+      {
+        "candidates": [
+          "anchor",
+          "evo-1",
+          "evo-2"
+        ],
+        "total": 0.81666667,
+        "solo": 0.8166666666666667,
+        "head": 0.0,
+        "plan": {}
+      },
+      {
+        "candidates": [
+          "auto-0",
+          "auto-1",
+          "auto-3"
+        ],
+        "total": 0.80416667,
+        "solo": 0.825,
+        "head": -0.020833333333333332,
+        "plan": {
+          "ask": {
+            "P1": {
+              "single": [150, 150]
+            }
+          }
+        }
+      },
+      {
+        "candidates": [
+          "auto-2"
+        ],
+        "total": 0.86666667,
+        "solo": 0.8666666666666667,
+        "head": 0.0,
+        "plan": {
+          "ask": {
+            "P1": {
+              "our_pair": [150, 150],
+              "single": [150, 150],
+              "their_pair": [150, 150]
+            }
+          }
+        }
+      },
+      {
+        "candidates": [
+          "evo-0"
+        ],
+        "total": 0.80833333,
+        "solo": 0.8083333333333333,
+        "head": 0.0,
+        "plan": {
+          "ask": {
+            "P2": {
+              "single": [363, 461],
+              "our_pair": [274, 561],
+              "their_pair": [374, 502],
+              "station": [360, 640],
+              "utility": [390, 492]
+            },
+            "P1": {
+              "single": [396, 610],
+              "our_pair": [334, 512],
+              "their_pair": [438, 555],
+              "station": [375, 624],
+              "utility": [377, 587]
+            }
+          },
+          "rank": 2,
+          "last": 100,
+          "pace": 3,
+          "early": 1
+        }
+      },
+      {
+        "candidates": [
+          "evo-3"
+        ],
+        "total": 0.86458333,
+        "solo": 0.8333333333333334,
+        "head": 0.03125,
+        "plan": {
+          "ask": {
+            "P2": {
+              "single": [240, 240]
+            },
+            "P1": {
+              "single": [240, 240]
+            }
+          },
+          "follow": 1,
+          "spread": 0,
+          "source": {
+            "P2": {
+              "open": 100,
+              "chain": 100
+            },
+            "P1": {
+              "open": 115,
+              "chain": 100
+            }
+          },
+          "early": 1,
+          "rank": 0,
+          "last": 40,
+          "pace": 1
+        }
+      },
+      {
+        "candidates": [
+          "study-0"
+        ],
+        "total": 0.65416667,
+        "solo": 0.8833333333333333,
+        "head": -0.22916666666666666,
+        "plan": {
+          "ask": {
+            "P1": {
+              "single": [150, 150],
+              "their_pair": [150, 150]
+            },
+            "P2": {
+              "single": [105, 105],
+              "their_pair": [105, 105]
+            }
+          },
+          "rank": 0,
+          "pace": 3,
+          "max_sales": 20
+        }
+      },
+      {
+        "candidates": [
+          "study-1"
+        ],
+        "total": 0.90625,
+        "solo": 0.875,
+        "head": 0.03125,
+        "plan": {
+          "ask": {
+            "P1": {
+              "their_pair": [150, 150]
+            }
+          },
+          "pace": 1,
+          "max_sales": 4
+        }
+      },
+      {
+        "candidates": [
+          "study-2"
+        ],
+        "total": 0.90625,
+        "solo": 0.875,
+        "head": 0.03125,
+        "plan": {
+          "ask": {
+            "P1": {
+              "their_pair": [140, 150]
+            }
+          },
+          "max_sales": 6,
+          "pace": 1
+        }
+      },
+      {
+        "candidates": [
+          "study-3"
+        ],
+        "total": 0.7875,
+        "solo": 0.8083333333333333,
+        "head": -0.020833333333333332,
+        "plan": {
+          "ask": {
+            "P1": {
+              "their_pair": [150, 180],
+              "finish": [170, 190],
+              "single": [150, 150]
+            }
+          },
+          "rank": 0,
+          "pace": 1,
+          "max_sales": 6
+        }
+      }
+    ],
+    "numeric": {
+      "candidates": [
+        "auto-2"
+      ],
+      "total": 0.86666667,
+      "solo": 0.8666666666666667,
+      "head": 0.0,
+      "plan": {
+        "ask": {
+          "P1": {
+            "our_pair": [150, 150],
+            "single": [150, 150],
+            "their_pair": [150, 150]
+          }
+        }
+      }
+    },
+    "hybrid": {
+      "candidates": [
+        "study-1"
+      ],
+      "total": 0.90625,
+      "solo": 0.875,
+      "head": 0.03125,
+      "plan": {
+        "ask": {
+          "P1": {
+            "their_pair": [150, 150]
+          }
+        },
+        "pace": 1,
+        "max_sales": 4
+      }
+    }
+  },
+  "XEMB": {
+    "library": [
+      {
+        "candidates": [
+          "anchor",
+          "auto-3",
+          "evo-0",
+          "evo-2"
+        ],
+        "total": 0.8,
+        "solo": 0.8,
+        "head": 0.0,
+        "plan": {}
+      },
+      {
+        "candidates": [
+          "auto-0",
+          "auto-1",
+          "auto-2"
+        ],
+        "total": 0.79479167,
+        "solo": 0.8,
+        "head": -0.005208333333333333,
+        "plan": {
+          "ask": {
+            "P3": {
+              "single": [150, 150]
+            }
+          }
+        }
+      },
+      {
+        "candidates": [
+          "evo-1"
+        ],
+        "total": 0.771875,
+        "solo": 0.7666666666666667,
+        "head": 0.005208333333333333,
+        "plan": {
+          "ask": {
+            "P1": {
+              "single": [197, 197]
+            },
+            "P2": {
+              "single": [185, 333]
+            },
+            "P3": {
+              "single": [100, 203],
+              "our_pair": [439, 581]
+            }
+          },
+          "early": 1,
+          "follow": 1,
+          "spread": 50,
+          "source": {
+            "P1": {
+              "open": 115,
+              "chain": 100
+            },
+            "P2": {
+              "open": 150,
+              "chain": 100
+            },
+            "P3": {
+              "open": 115,
+              "chain": 100
+            }
+          },
+          "rank": 2,
+          "last": 40,
+          "pace": 3
+        }
+      },
+      {
+        "candidates": [
+          "evo-3"
+        ],
+        "total": 0.75520833,
+        "solo": 0.7916666666666666,
+        "head": -0.036458333333333336,
+        "plan": {
+          "ask": {
+            "P1": {
+              "single": [350, 350]
+            },
+            "P2": {
+              "single": [350, 350],
+              "our_pair": [300, 535]
+            },
+            "P3": {
+              "single": [350, 350],
+              "utility": [200, 404]
+            }
+          },
+          "early": 1
+        }
+      },
+      {
+        "candidates": [
+          "study-0"
+        ],
+        "total": 0.8375,
+        "solo": 0.8166666666666667,
+        "head": 0.020833333333333332,
+        "plan": {
+          "source": {
+            "P1": {
+              "break": 200,
+              "rail": 150
+            },
+            "P2": {
+              "finish": 110,
+              "pair": 105,
+              "rail": 105,
+              "chain": 105
+            },
+            "P3": {
+              "break": 200,
+              "rail": 110
+            }
+          },
+          "max_sales": 1
+        }
+      },
+      {
+        "candidates": [
+          "study-1"
+        ],
+        "total": 0.859375,
+        "solo": 0.8333333333333334,
+        "head": 0.026041666666666668,
+        "plan": {
+          "ask": {
+            "P3": {
+              "single": [150, 160],
+              "their_pair": [150, 150],
+              "our_pair": [150, 150]
+            }
+          },
+          "early": 0,
+          "rank": 0,
+          "pace": 1,
+          "max_sales": 4,
+          "cash": 900
+        }
+      },
+      {
+        "candidates": [
+          "study-2"
+        ],
+        "total": 0.784375,
+        "solo": 0.8,
+        "head": -0.015625,
+        "plan": {
+          "ask": {
+            "P3": {
+              "single": [150, 150]
+            }
+          },
+          "rank": 2,
+          "pace": 1,
+          "max_sales": 5,
+          "cash": 350
+        }
+      },
+      {
+        "candidates": [
+          "study-3"
+        ],
+        "total": 0.803125,
+        "solo": 0.8083333333333333,
+        "head": -0.005208333333333333,
+        "plan": {
+          "ask": {
+            "P3": {
+              "single": [150, 150]
+            },
+            "P1": {
+              "single": [115, 125]
+            }
+          },
+          "source": {
+            "P2": {
+              "open": 105,
+              "pair": 105
+            }
+          },
+          "follow": 1,
+          "spread": 5,
+          "rank": 0,
+          "pace": 2,
+          "max_sales": 8
+        }
+      }
+    ],
+    "numeric": {
+      "candidates": [
+        "anchor",
+        "auto-3",
+        "evo-0",
+        "evo-2"
+      ],
+      "total": 0.8,
+      "solo": 0.8,
+      "head": 0.0,
+      "plan": {}
+    },
+    "hybrid": {
+      "candidates": [
+        "study-1"
+      ],
+      "total": 0.859375,
+      "solo": 0.8333333333333334,
+      "head": 0.026041666666666668,
+      "plan": {
+        "ask": {
+          "P3": {
+            "single": [150, 160],
+            "their_pair": [150, 150],
+            "our_pair": [150, 150]
+          }
+        },
+        "early": 0,
+        "rank": 0,
+        "pace": 1,
+        "max_sales": 4,
+        "cash": 900
+      }
+    }
+  },
+  "XAE": {
+    "library": [
+      {
+        "candidates": [
+          "anchor"
+        ],
+        "total": 0.525,
+        "solo": 0.525,
+        "head": 0.0,
+        "plan": {}
+      },
+      {
+        "candidates": [
+          "auto-0",
+          "auto-1",
+          "auto-2"
+        ],
+        "total": 0.73333333,
+        "solo": 0.65,
+        "head": 0.08333333333333333,
+        "plan": {
+          "ask": {
+            "P1": {
+              "single": [150, 350]
+            }
+          }
+        }
+      },
+      {
+        "candidates": [
+          "auto-3"
+        ],
+        "total": 0.625,
+        "solo": 0.6666666666666666,
+        "head": -0.041666666666666664,
+        "plan": {
+          "ask": {
+            "P1": {
+              "single": [200, 420]
+            }
+          },
+          "follow": 1,
+          "spread": 50,
+          "source": {
+            "P1": {
+              "open": 115,
+              "chain": 115
+            },
+            "P2": {
+              "open": 115,
+              "chain": 115
+            }
+          }
+        }
+      },
+      {
+        "candidates": [
+          "evo-0"
+        ],
+        "total": 0.76875,
+        "solo": 0.675,
+        "head": 0.09375,
+        "plan": {
+          "ask": {
+            "P1": {
+              "single": [150, 385]
+            },
+            "P2": {
+              "their_pair": [400, 413],
+              "utility": [300, 477]
+            }
+          },
+          "early": 0,
+          "rank": 1,
+          "last": 20,
+          "pace": 3,
+          "follow": 1,
+          "spread": 0,
+          "source": {
+            "P1": {
+              "open": 100,
+              "chain": 100
+            },
+            "P2": {
+              "open": 150,
+              "chain": 100
+            }
+          }
+        }
+      },
+      {
+        "candidates": [
+          "evo-1",
+          "evo-2",
+          "evo-3"
+        ],
+        "total": 0.6375,
+        "solo": 0.6583333333333333,
+        "head": -0.020833333333333332,
+        "plan": {
+          "ask": {
+            "P1": {
+              "single": [150, 385]
+            }
+          }
+        }
+      },
+      {
+        "candidates": [
+          "study-0"
+        ],
+        "total": 0.68541667,
+        "solo": 0.7583333333333333,
+        "head": -0.07291666666666667,
+        "plan": {
+          "ask": {
+            "P1": {
+              "station": [400, 700],
+              "single": [200, 300]
+            }
+          },
+          "source": {
+            "P2": {
+              "rail": 150,
+              "open": 105
+            },
+            "P1": {
+              "open": 105
+            }
+          },
+          "follow": 1,
+          "spread": 80,
+          "early": 1,
+          "rank": 0,
+          "pace": 3,
+          "max_sales": 28
+        }
+      },
+      {
+        "candidates": [
+          "study-1"
+        ],
+        "total": 0.78541667,
+        "solo": 0.7333333333333333,
+        "head": 0.052083333333333336,
+        "plan": {
+          "ask": {
+            "P1": {
+              "station": [420, 550],
+              "single": [240, 380]
+            }
+          },
+          "source": {
+            "P2": {
+              "rail": 150,
+              "break": 200,
+              "open": 120
+            }
+          },
+          "follow": 1,
+          "spread": 100,
+          "early": 0,
+          "rank": 0,
+          "pace": 3,
+          "max_sales": 28
+        }
+      },
+      {
+        "candidates": [
+          "study-2"
+        ],
+        "total": 0.74583333,
+        "solo": 0.6833333333333333,
+        "head": 0.0625,
+        "plan": {
+          "ask": {
+            "P1": {
+              "single": [200, 350],
+              "station": [500, 700]
+            }
+          },
+          "source": {
+            "P2": {
+              "rail": 150,
+              "break": 200
+            }
+          },
+          "rank": 0,
+          "early": 1,
+          "pace": 3,
+          "max_sales": 28
+        }
+      },
+      {
+        "candidates": [
+          "study-3"
+        ],
+        "total": 0.69375,
+        "solo": 0.6833333333333333,
+        "head": 0.010416666666666666,
+        "plan": {
+          "ask": {
+            "P1": {
+              "station": [450, 600],
+              "single": [350, 500]
+            }
+          },
+          "source": {
+            "P2": {
+              "rail": 150,
+              "open": 105,
+              "break": 200
+            }
+          },
+          "early": 1,
+          "rank": 0,
+          "pace": 3,
+          "max_sales": 24
+        }
+      }
+    ],
+    "numeric": {
+      "candidates": [
+        "evo-0"
+      ],
+      "total": 0.76875,
+      "solo": 0.675,
+      "head": 0.09375,
+      "plan": {
+        "ask": {
+          "P1": {
+            "single": [150, 385]
+          },
+          "P2": {
+            "their_pair": [400, 413],
+            "utility": [300, 477]
+          }
+        },
+        "early": 0,
+        "rank": 1,
+        "last": 20,
+        "pace": 3,
+        "follow": 1,
+        "spread": 0,
+        "source": {
+          "P1": {
+            "open": 100,
+            "chain": 100
+          },
+          "P2": {
+            "open": 150,
+            "chain": 100
+          }
+        }
+      }
+    },
+    "hybrid": {
+      "candidates": [
+        "study-1"
+      ],
+      "total": 0.78541667,
+      "solo": 0.7333333333333333,
+      "head": 0.052083333333333336,
+      "plan": {
+        "ask": {
+          "P1": {
+            "station": [420, 550],
+            "single": [240, 380]
+          }
+        },
+        "source": {
+          "P2": {
+            "rail": 150,
+            "break": 200,
+            "open": 120
+          }
+        },
+        "follow": 1,
+        "spread": 100,
+        "early": 0,
+        "rank": 0,
+        "pace": 3,
+        "max_sales": 28
+      }
+    }
+  },
+  "XAMB": {
+    "library": [
+      {
+        "candidates": [
+          "anchor"
+        ],
+        "total": 0.5,
+        "solo": 0.5,
+        "head": 0.0,
+        "plan": {}
+      },
+      {
+        "candidates": [
+          "auto-0",
+          "auto-1",
+          "auto-2",
+          "auto-3"
+        ],
+        "total": 0.79270833,
+        "solo": 0.5583333333333333,
+        "head": 0.234375,
+        "plan": {
+          "ask": {
+            "P3": {
+              "single": [200, 420]
+            }
+          },
+          "follow": 1,
+          "spread": 50,
+          "source": {
+            "P3": {
+              "open": 115,
+              "chain": 115
+            },
+            "P2": {
+              "open": 115,
+              "chain": 115
+            },
+            "P1": {
+              "open": 115,
+              "chain": 115
+            }
+          }
+        }
+      },
+      {
+        "candidates": [
+          "evo-0"
+        ],
+        "total": 0.828125,
+        "solo": 0.625,
+        "head": 0.203125,
+        "plan": {
+          "ask": {
+            "P2": {
+              "single": [168, 168]
+            },
+            "P3": {
+              "single": [188, 340]
+            }
+          },
+          "follow": 1,
+          "spread": 50,
+          "source": {
+            "P3": {
+              "open": 100,
+              "chain": 100
+            },
+            "P2": {
+              "open": 100,
+              "chain": 100
+            },
+            "P1": {
+              "open": 100,
+              "chain": 100
+            }
+          }
+        }
+      },
+      {
+        "candidates": [
+          "evo-1"
+        ],
+        "total": 0.753125,
+        "solo": 0.55,
+        "head": 0.203125,
+        "plan": {
+          "ask": {
+            "P3": {
+              "single": [357, 368],
+              "station": [329, 473],
+              "our_pair": [120, 347]
+            }
+          },
+          "early": 0,
+          "follow": 1,
+          "spread": 100,
+          "source": {
+            "P3": {
+              "open": 115,
+              "chain": 100
+            },
+            "P2": {
+              "open": 115,
+              "chain": 100
+            },
+            "P1": {
+              "open": 150,
+              "chain": 100
+            }
+          }
+        }
+      },
+      {
+        "candidates": [
+          "evo-2"
+        ],
+        "total": 0.78645833,
+        "solo": 0.625,
+        "head": 0.16145833333333334,
+        "plan": {
+          "ask": {
+            "P2": {
+              "single": [150, 165]
+            },
+            "P3": {
+              "single": [150, 385]
+            }
+          },
+          "follow": 1,
+          "spread": 0,
+          "source": {
+            "P3": {
+              "open": 115,
+              "chain": 100
+            },
+            "P2": {
+              "open": 150,
+              "chain": 100
+            },
+            "P1": {
+              "open": 115,
+              "chain": 100
+            }
+          },
+          "early": 1
+        }
+      },
+      {
+        "candidates": [
+          "evo-3"
+        ],
+        "total": 0.85,
+        "solo": 0.6833333333333333,
+        "head": 0.16666666666666666,
+        "plan": {
+          "ask": {
+            "P2": {
+              "single": [154, 154]
+            },
+            "P3": {
+              "single": [200, 454]
+            },
+            "P1": {
+              "their_pair": [400, 418]
+            }
+          },
+          "early": 1,
+          "follow": 1,
+          "spread": 50,
+          "source": {
+            "P3": {
+              "open": 150,
+              "chain": 100
+            },
+            "P2": {
+              "open": 100,
+              "chain": 100
+            },
+            "P1": {
+              "open": 100,
+              "chain": 100
+            }
+          },
+          "rank": 0,
+          "last": 70,
+          "pace": 3
+        }
+      },
+      {
+        "candidates": [
+          "study-0"
+        ],
+        "total": 0.8375,
+        "solo": 0.5666666666666667,
+        "head": 0.2708333333333333,
+        "plan": {
+          "ask": {
+            "P3": {
+              "station": [450, 700],
+              "single": [250, 450],
+              "utility": [150, 250]
+            }
+          },
+          "source": {
+            "P1": {
+              "rail": 100,
+              "open": 105,
+              "power": 100
+            },
+            "P2": {
+              "rail": 110
+            }
+          },
+          "follow": 0,
+          "early": 1,
+          "rank": 0,
+          "pace": 3,
+          "max_sales": 28
+        }
+      },
+      {
+        "candidates": [
+          "study-1"
+        ],
+        "total": 0.92239583,
+        "solo": 0.675,
+        "head": 0.24739583333333334,
+        "plan": {
+          "ask": {
+            "P3": {
+              "station": [500, 700],
+              "single": [200, 300],
+              "finish": [500, 700]
+            }
+          },
+          "source": {
+            "P1": {
+              "rail": 150,
+              "open": 105,
+              "pair": 105,
+              "finish": 150,
+              "power": 100,
+              "break": 100,
+              "chain": 100
+            },
+            "P2": {
+              "rail": 150,
+              "open": 105,
+              "power": 105
+            }
+          },
+          "follow": 0,
+          "early": 1,
+          "rank": 0,
+          "pace": 3,
+          "max_sales": 28
+        }
+      },
+      {
+        "candidates": [
+          "study-2"
+        ],
+        "total": 0.78958333,
+        "solo": 0.6333333333333333,
+        "head": 0.15625,
+        "plan": {
+          "ask": {
+            "P3": {
+              "station": [350, 500],
+              "single": [160, 280]
+            }
+          },
+          "source": {
+            "P1": {
+              "rail": 140,
+              "finish": 180,
+              "open": 110,
+              "pair": 130
+            },
+            "P2": {
+              "rail": 115,
+              "open": 110,
+              "pair": 110
+            }
+          },
+          "follow": 1,
+          "spread": 120,
+          "early": 0,
+          "rank": 0,
+          "pace": 3,
+          "max_sales": 28
+        }
+      },
+      {
+        "candidates": [
+          "study-3"
+        ],
+        "total": 0.71770833,
+        "solo": 0.5666666666666667,
+        "head": 0.15104166666666666,
+        "plan": {
+          "ask": {
+            "P3": {
+              "station": [350, 600]
+            }
+          },
+          "source": {
+            "P1": {
+              "finish": 160,
+              "rail": 110,
+              "pair": 120,
+              "open": 105
+            },
+            "P2": {
+              "rail": 110
+            }
+          },
+          "early": 0,
+          "rank": 0,
+          "pace": 1,
+          "first": 12,
+          "max_sales": 6,
+          "cash": 900
+        }
+      }
+    ],
+    "numeric": {
+      "candidates": [
+        "evo-3"
+      ],
+      "total": 0.85,
+      "solo": 0.6833333333333333,
+      "head": 0.16666666666666666,
+      "plan": {
+        "ask": {
+          "P2": {
+            "single": [154, 154]
+          },
+          "P3": {
+            "single": [200, 454]
+          },
+          "P1": {
+            "their_pair": [400, 418]
+          }
+        },
+        "early": 1,
+        "follow": 1,
+        "spread": 50,
+        "source": {
+          "P3": {
+            "open": 150,
+            "chain": 100
+          },
+          "P2": {
+            "open": 100,
+            "chain": 100
+          },
+          "P1": {
+            "open": 100,
+            "chain": 100
+          }
+        },
+        "rank": 0,
+        "last": 70,
+        "pace": 3
+      }
+    },
+    "hybrid": {
+      "candidates": [
+        "study-1"
+      ],
+      "total": 0.92239583,
+      "solo": 0.675,
+      "head": 0.24739583333333334,
+      "plan": {
+        "ask": {
+          "P3": {
+            "station": [500, 700],
+            "single": [200, 300],
+            "finish": [500, 700]
+          }
+        },
+        "source": {
+          "P1": {
+            "rail": 150,
+            "open": 105,
+            "pair": 105,
+            "finish": 150,
+            "power": 100,
+            "break": 100,
+            "chain": 100
+          },
+          "P2": {
+            "rail": 150,
+            "open": 105,
+            "power": 105
+          }
+        },
+        "follow": 0,
+        "early": 1,
+        "rank": 0,
+        "pace": 3,
+        "max_sales": 28
+      }
+    }
+  }
+}

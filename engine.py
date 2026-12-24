@@ -173,6 +173,9 @@ class Game:
         self.built = False
         self.trade_count = 0
         self.trade_history = []  # public, bounded negotiation history, also in tournaments
+        self.trade_replies = []  # Ответы с контекстом на момент сделки.
+        self.quote_id = 0
+        self.auction_sales = []
         self.dice = self.last_move = self.auction = self.trade = None
         self.last_card = None
         self.winner_ids = []
@@ -591,12 +594,30 @@ class Game:
                 a["next"] = player.id
                 return
         if a["leader"] >= 0:
+            self.auction_sales.append(dict(round=self.round, buyer=a["leader"], lot=a["lot"], price=a["bid"]))
+            del self.auction_sales[:-40]
             self._acquire(self.players[a["leader"]], a["lot"], a["bid"])
         else:
             self.log(UnsoldLotLog(BOARD[a["lot"]]))
         self._advance()
 
     def _record_trade(self, kind, deal):
+        # Владельцы меняются только после записи accept. У counter две роли:
+        # ответ на старую цену и новое предложение покупателю.
+        if kind in ("accept", "reject", "counter") and self.trade_history:
+            quote = self.trade_history[-1]
+            lot = quote["lot"]
+            group = GROUPS.get(BOARD[lot].group, ())
+            last = bool(group) and all(self.owners[i] == quote["buyer"] for i in group if i != lot)
+            role = "seller" if quote["type"] == "offer" else "buyer"
+            self.trade_replies.append(dict(
+                id=self.quote_id, round=self.round, lot=lot, buyer=quote["buyer"], seller=quote["seller"],
+                role=role, actor=quote[role], last=last, mortgaged=self.mortgaged[lot],
+                price=quote["price"], reply=kind, counter=deal["price"] if kind == "counter" else None,
+            ))
+            del self.trade_replies[:-100]
+        if kind in ("offer", "sell", "counter"):
+            self.quote_id += 1
         self.trade_history.append({"round": self.round, "type": kind, "buyer": deal["from"],
                                    "seller": deal["to"], "lot": deal["lot"], "price": deal["price"]})
         if len(self.trade_history) > 100:

@@ -1,5 +1,9 @@
+import contextlib
+import importlib.util
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -8,8 +12,8 @@ from bots.bots import BotConfig, bot_step
 from bots.simple_bot import SimpleBot
 from engine import Game, Player
 from play import handle_api, sessions
-from tournament import (load_games, play_game, play_tournament, resolve_paths, results,
-                        run_tournament, save_tournament, standings)
+from tournament import (load_games, main as tournament_main, play_game, play_tournament,
+                        resolve_paths, results, run_tournament, save_tournament, standings)
 
 
 class TournamentTests(unittest.TestCase):
@@ -63,6 +67,22 @@ class TournamentTests(unittest.TestCase):
             stats = play_game(configs, 42)
         self.assertTrue(bidders)
         self.assertEqual([b.action_count for b in stats.bots], decisions)
+
+    def test_jail_turns_counted_at_turn_start(self):
+        from analytics import GameAnalytics
+
+        game = Game([Player(0, "A"), Player(1, "B")])
+        game.players[0].jail = 3
+        analytics = GameAnalytics(2)
+        analytics.start(game)
+        snapshot = {"phase": "roll", "actor": 0, "trade": None, "auction": None}
+        game.active = 1
+        analytics.after_action(game, snapshot, {"type": "roll"})
+        game.players[1].jail = 2
+        game.active = 0
+        analytics.after_action(game, {**snapshot, "actor": 1}, {"type": "roll"})
+        self.assertEqual([p.turns_played for p in analytics.players], [2, 1])
+        self.assertEqual([p.jail_turns for p in analytics.players], [2, 0])
 
     @patch("engine.TRADE_LIMIT", 3)
     def test_trade_limit_counts_proposals_until_next_player(self):
@@ -186,6 +206,28 @@ class TournamentTests(unittest.TestCase):
             self.assertEqual(load_games(folder), expected)
             self.assertEqual([g.game_id for g in resumed], [0, 1, 2, 3])
             self.assertEqual(len((folder / "games.csv").read_text(encoding="utf-8").splitlines()), 5)
+
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib не установлен")
+    def test_tournament_launch_builds_charts(self):
+        from charts import CHARTS
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "charts"
+            folder.mkdir()
+            (folder / "tournament.toml").write_text(
+                '[config]\nround_count = 2\nseed_start = 42\nworkers = 1\n'
+                'bots = [\n'
+                '  { name = "A", class = "simple", config = {} },\n'
+                '  { name = "B", class = "simple", config = { reserve = 200 } },\n'
+                ']\n',
+                encoding="utf-8")
+            with patch.object(sys, "argv", ["tournament.py", str(folder)]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                tournament_main()
+            for name in CHARTS:
+                chart = folder / name
+                self.assertTrue(chart.exists(), name)
+                self.assertGreater(chart.stat().st_size, 1000)
 
     def test_resume_parallel_matches_sequential(self):
         with tempfile.TemporaryDirectory() as tmp:

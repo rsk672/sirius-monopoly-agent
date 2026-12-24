@@ -21,6 +21,7 @@ class ActionMetrics:
     """
 
     turns_played: int = 0
+    jail_turns: int = 0
     buy_opportunities: int = 0
     buys: int = 0
     auctions_with_bid: int = 0
@@ -44,9 +45,16 @@ class GameAnalytics:
         self.trade = None
         self.auction = None
 
+    def _start_turn(self, game, player_id):
+        """Новый ход игрока; ход в тюрьме — если игрок начал его в заключении."""
+        self.turn_owner = player_id
+        stats = self.players[player_id]
+        stats.turns_played += 1
+        if game.players[player_id].jail:
+            stats.jail_turns += 1
+
     def start(self, game):
-        self.turn_owner = game.active
-        self.players[game.active].turns_played += 1
+        self._start_turn(game, game.active)
 
     def before_action(self, game):
         """Снимок состояния до хода и подсчёт доступных возможностей."""
@@ -76,8 +84,7 @@ class GameAnalytics:
         # Ход засчитываем при смене активного игрока. Дополнительный бросок
         # за дубль не меняет active и поэтому не создаёт новый ход.
         if game.phase != "end" and game.active != self.turn_owner:
-            self.turn_owner = game.active
-            self.players[self.turn_owner].turns_played += 1
+            self._start_turn(game, game.active)
 
     def collect_log(self, entry):
         """Рента приходит структурированным событием, без разбора текста."""

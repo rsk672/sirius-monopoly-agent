@@ -51,6 +51,7 @@ button, input, select, textarea { font: inherit; color: inherit; min-width: 0 }
 button { cursor: pointer; border: 0; background: none; padding: 0; touch-action: manipulation }
 button:disabled { opacity: .53; cursor: default }
 button:hover:not(:disabled) { filter: brightness(1.13) }
+[data-theme=light] button:hover:not(:disabled) { filter: brightness(0.95) }
 :focus-visible { outline: 3px solid #68b7ff; outline-offset: 2px }
 input, select, textarea {
   width: 100%;
@@ -219,7 +220,7 @@ dd { font-weight: bold; text-align: right; margin: 0 }
 
 @media (max-width: 760px) {
   .shell { width: calc(100% - 24px) }
-  .mast-inner { height: 60px; gap: 3px }
+  .mast-inner { height: 60px; }
   .mast-inner>button { padding: 8px; min-width: 40px; font-size: 18px }
   .mast-inner>button>span:not(.material-symbols-rounded) { display: none }
   .brand { font-size: 18px; gap: 8px }

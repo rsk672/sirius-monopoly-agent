@@ -214,9 +214,8 @@ export default function App({ catalog }: {catalog:Catalog}) {
             </fieldset>
             {theme === 'newyear' && <>
               <button className="light icon-button sound-toggle" aria-pressed={sound} onClick={toggleSound}>
-                <Icon name={sound ? 'volume_up' : 'volume_off'} /><span>{sound ? 'Выключить звуки' : 'Включить звуки'}</span>
+                <Icon name={sound ? 'volume_up' : 'volume_off'} /><span>{sound ? 'Выключить звуки фейерверков' : 'Включить звуки фейерверков'}</span>
               </button>
-              <p>Звук фейерверков в новогодней теме.</p>
             </>}
             <label>Задержка между ходами
               <select value={delay} onChange={changeSpeed}>

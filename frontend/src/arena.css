@@ -447,9 +447,9 @@ aside .panel:last-child {
 }
 
 .seatline {
-  padding: 11px 9px;
+  padding: 9px 15px;
   margin: 9px 0;
-  gap: 10px;
+  gap: 15px;
   border: 1px solid transparent;
   border-radius: 12px
 }
@@ -659,7 +659,6 @@ aside .panel:last-child {
   .sky .logo, .sky .moscow { display: none }
   .controls {
     position: static;
-    background: var(--paper);
     color: var(--ink);
     border-radius: 12px;
     margin-top: 10px;
@@ -679,7 +678,7 @@ aside .panel:last-child {
   .bids .buttons:first-child button { padding-inline: 8px }
   .bids input { width: 88px }
   .tools { margin-top: 8px }
-  .seatline { margin-block: 4px; padding: 7px }
+  .seatline { margin-block: 4px }
   .row h3 { font-size: 18px }
   .seatline .token { font-size: 16px }
 }

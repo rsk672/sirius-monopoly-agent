@@ -56,16 +56,17 @@ export default function Setup({ catalog, busy, onStart }: Props) {
         </div>
       </div>
       <div className="seat">
-        <label className="seat-name" htmlFor="human-name"><Token id={0} />Ваше имя</label>
+        <label className="seat-name" htmlFor="human-name"><Token id={0} /></label>
         <input id="human-name" name="name" maxLength={24} placeholder="Вы" autoComplete="off" />
         <p>Вы ходите первым.</p>
       </div>
       {selected.map((code, i) => {
-        const label = 'Соперник ' + (i + 1);
         const duplicate = selected.filter(c => c === code).length > 1;
         const suffix = duplicate ? ' ' + selected.slice(0, i + 1).filter(c => c === code).length : '';
         return <div key={i} className="seat">
-          <label className="seat-name" htmlFor={'bot-' + i}><Token id={i+1} />{label}</label>
+          <label className="seat-name" htmlFor={'bot-' + i}><Token id={i+1} /></label>
+          <input aria-label={'Имя соперника ' + (i + 1)} name="name" maxLength={24}
+            placeholder={catalog.bots[code] + suffix} autoComplete="off" />
           <select id={'bot-' + i} value={code} onChange={event => {
             const value = event.target.value;
             setBots(bots.map((bot, j) => i === j ? value : bot));
@@ -76,11 +77,6 @@ export default function Setup({ catalog, busy, onStart }: Props) {
           </select>
           <div className="bot-info">
             <p>{descriptions[code]}</p>
-            <details>
-              <summary>Задать имя</summary>
-              <input aria-label={'Имя соперника ' + (i + 1)} name="name" maxLength={24}
-                placeholder={catalog.bots[code] + suffix} autoComplete="off" />
-            </details>
           </div>
           {code === 'llm' && <AgentSettings index={i} />}
         </div>;

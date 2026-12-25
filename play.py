@@ -106,6 +106,9 @@ def new_session(body):
     if not isinstance(codes, list) or not 1 <= len(codes) <= 3:
         raise ValueError("Выберите от одного до трёх соперников.")
 
+    options = body.get("llm_options", [None] * len(codes))
+    if not isinstance(options, list) or len(options) != len(codes):
+        raise ValueError("Проверьте число настроек ИИ для выбранных соперников.")
     players = [Player(id=0, name="Вы")]
     for seat, code in enumerate(codes, start=1):
         if not isinstance(code, str) or code not in BOTS:
@@ -113,7 +116,14 @@ def new_session(body):
         name = BOTS[code]["name"]
         if codes.count(code) > 1:
             name += f" {codes[:seat].count(code)}"
-        bot = BotConfig(name, code, body.get("bot_params", {}))
+        params = body.get("bot_params", {})
+        agent_options = options[seat - 1]
+        if code == "llm" and agent_options is not None:
+            if (not isinstance(params, dict) or not isinstance(agent_options, dict)
+                    or agent_options.keys() - {"memory_mode", "style"}):
+                raise ValueError("Проверьте параметры ИИ.")
+            params = {**params, **agent_options}
+        bot = BotConfig(name, code, params)
         players.append(bot.create(seat, body["seed"]))
     game = Game(players, seed=body["seed"])
 
@@ -139,7 +149,6 @@ def handle_api(path, body):
         return standings(run_tournament(config))
 
     if path == "/api/new":
-        # Выбор резерва через OpenRouter не должен задерживать другие партии.
         session = new_session(body)
         with sessions_lock:
             sessions[session.id] = session
@@ -168,7 +177,12 @@ def handle_api(path, body):
             action = bot_step(game)
             strategy = actor.strategy
             if isinstance(strategy, LLMBot) and strategy.last_diagnostic:
-                diagnostic = dict(strategy.last_diagnostic, action=action["type"])
+                # В журнале остаются потолок, план, варианты цен и результаты расчётов.
+                public = ("player", "round", "phase", "requests", "requests_used", "ms",
+                          "tool_calls", "model", "provider", "cost")
+                diagnostic = {k: strategy.last_diagnostic[k] for k in public
+                              if k in strategy.last_diagnostic}
+                diagnostic["action"] = action["type"]
         elif game.actor.kind != "human" or not game.apply(body["action"]):
             raise ValueError("Недопустимый ход.")
         session.llm_diagnostic = diagnostic

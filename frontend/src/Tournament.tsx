@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { api } from './api';
 import type { BotConfig, Catalog, Standing } from './types';
-import { Token, usesManualReserve } from './ui';
+import { AgentSettings, memoryNames, readAgentOptions, Token, usesManualReserve } from './ui';
+import { strategyName } from './strategies';
 import './tournament.css';
 
 function pct(value: number | null) {
@@ -18,6 +19,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
   const [codes, setCodes] = useState(() => Array<string>(4).fill(Object.keys(catalog.bots)[0]));
   const [games, setGames] = useState(25);
   const [busy, setBusy] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [rows, setRows] = useState<Standing[]>([]);
   const [error, setError] = useState('');
   const seats = Array.from({ length: count }, (_, i) => i);
@@ -28,11 +30,10 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
     const bots = seats.map(i => {
       const config: BotConfig = {};
       if (codes[i] === 'llm') {
+        Object.assign(config, readAgentOptions(form, i));
         const tools = form.get('llm_tools' + i);
         if (tools === 'true' || tools === 'false') config.use_tools = tools === 'true';
         config.reconsider_auctions = form.has('reconsider_auctions' + i);
-        config.llm_debt = form.has('llm_debt' + i);
-        config.llm_redeem = form.has('llm_redeem' + i);
         const budget = form.get('max_requests' + i);
         if (budget !== null && budget !== '') config.max_requests = Number(budget);
       } else if (usesManualReserve(codes[i])) {
@@ -47,7 +48,11 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
       const ranking = await api('tournament', {
         bots, round_count: games, seed_start: Number(form.get('start')),
       });
-      const names = new Map(bots.map(bot => [bot.name, catalog.bots[bot.class]]));
+      const names = new Map(bots.map(bot => {
+        const mode = bot.config.memory_mode;
+        const label = mode ? ' · ' + strategyName(bot.config.style) + ' · ' + memoryNames[mode] : '';
+        return [bot.name, catalog.bots[bot.class] + label];
+      }));
       setRows(ranking.map(row => ({ ...row, name: row.name + ' · ' + names.get(row.name) })));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -72,7 +77,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
           </label>
           <label>Количество партий
             <select value={games} onChange={e => setGames(Number(e.target.value))}>
-              {[10, 25, 50, 100].map(n => <option key={n}>{n}</option>)}
+              {[1, 3, 10, 25, 50, 100].map(n => <option key={n}>{n}</option>)}
             </select>
           </label>
         </div>
@@ -80,7 +85,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
           {seats.map(i => <article key={i} className="seat-card">
             <h3 className="seat-top"><Token id={i}/> Бот {i + 1}</h3>
             <div className="config">
-              <label>Стратегия
+              <label>Тип бота
                 <select name={'bot' + i} value={codes[i]} onChange={event => {
                   const value = event.target.value;
                   setCodes(codes.map((code, index) => index === i ? value : code));
@@ -102,10 +107,9 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
                 <label>Лимит запросов на партию
                   <input name={'max_requests' + i} type="number" min="0" max="999999" step="1" placeholder="Из .env" />
                 </label>
+                <AgentSettings index={i} />
                 <div className="llm-experiments">
-                  <label><input name={'reconsider_auctions' + i} type="checkbox" /> Пересмотр лимита аукциона</label>
-                  <label><input name={'llm_debt' + i} type="checkbox" /> Долги через LLM</label>
-                  <label><input name={'llm_redeem' + i} type="checkbox" /> Выкуп залогов через LLM</label>
+                  <label><input name={'reconsider_auctions' + i} type="checkbox" /> Один пересмотр потолка при перебитой ставке</label>
                 </div>
               </>}
               {usesManualReserve(codes[i]) && (
@@ -143,7 +147,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
       </table>
       {rows.map(row => row.llm_games && <details className="llm-games" key={row.name} open={row.games <= 4}>
         <summary>{row.name} · запросов {row.llm_requests} · с ошибкой {row.llm_errors}</summary>
-        <p>Решений модели {row.llm_model_decisions ?? 0} · локальных {row.llm_local_decisions ?? 0} · инструментов {row.llm_tool_calls ?? 0} · fallback {row.llm_fallback_count ?? 0} · исчерпаний бюджета {row.llm_budget_exhaustions ?? 0}</p>
+        <p>Решений модели {row.llm_model_decisions ?? 0} · локальных {row.llm_local_decisions ?? 0} · инструментов {row.llm_tool_calls ?? 0} · исчерпаний бюджета {row.llm_budget_exhaustions ?? 0}</p>
         <ol>{row.llm_games.map(game => <li key={game.game_id}>
           <div>
             <b>Партия №{game.game_id + 1} · место {game.place}</b>
@@ -152,7 +156,7 @@ export default function Tournament({ catalog }: { catalog: Catalog }) {
           <div>{game.result}</div>
           <div>Запросов {game.requests}<small>С ошибкой {game.errors}</small>
             <small>LLM {game.model_decisions} · Python {game.local_decisions}</small>
-            <small>Tools {game.tool_calls} · fallback {game.fallback_count} · лимит {game.budget_exhaustions}</small></div>
+            <small>Инструментов {game.tool_calls} · лимит {game.budget_exhaustions}</small></div>
         </li>)}</ol>
       </details>)}
     </div>}

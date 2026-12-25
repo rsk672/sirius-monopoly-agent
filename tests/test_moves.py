@@ -8,8 +8,9 @@ from play import handle_api, sessions
 
 
 class MovementTests(unittest.TestCase):
-    @patch.dict("os.environ", OPENROUTER_MAX_REQUESTS="0")
-    def test_human_card_and_bot_moves_logged_once(self):
+    @patch.dict("os.environ", LLM_LOG_DIR="off", OPENROUTER_MAX_REQUESTS="10")
+    @patch("bots.llm.agent.decide", return_value={"type": "roll"})
+    def test_human_card_and_bot_moves_logged_once(self, _model):
         state = handle_api("/api/new", {"bots": ["simple", "llm"], "seed": 42})
         ident = state["game_id"]
         self.addCleanup(sessions.pop, ident)

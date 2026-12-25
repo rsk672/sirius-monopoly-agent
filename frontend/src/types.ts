@@ -28,7 +28,6 @@ export type LLMStats = {
   model_decisions: number;
   local_decisions: number;
   tool_calls: number;
-  fallback_count: number;
   budget_exhaustions: number;
   result: string | null;
 };
@@ -95,19 +94,24 @@ export type Game = SessionRef & {
 
 // Тело каждого POST-запроса. Все три возвращают новый снимок Game.
 export type Requests = {
-  new: { seed: number; bot_params: { reserve?: number } } & (
+  new: { seed: number; bot_params: { reserve?: number }; llm_options?: (AgentOptions | null)[] } & (
     { bot: string; opponents: number } | { bots: string[] }
   );
   action: SessionRef & { action: Action };
   advance: SessionRef;
 };
 
-export type BotConfig = {
+export type MemoryMode = 'planner' | 'adaptive' | 'off';
+
+export type AgentOptions = {
+  memory_mode?: MemoryMode;
+  style?: string;
+};
+
+export type BotConfig = AgentOptions & {
   reserve?: number;
   use_tools?: boolean;
   reconsider_auctions?: boolean;
-  llm_debt?: boolean;
-  llm_redeem?: boolean;
   max_requests?: number;
   max_calls_per_decision?: number;
 };
@@ -137,7 +141,6 @@ export type Standing = {
   llm_model_decisions?: number;
   llm_local_decisions?: number;
   llm_tool_calls?: number;
-  llm_fallback_count?: number;
   llm_budget_exhaustions?: number;
   llm_games?: (LLMStats & { game_id: number; seed: number; rounds: number; place: number })[];
 };

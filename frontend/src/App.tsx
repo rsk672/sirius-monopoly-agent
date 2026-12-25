@@ -14,9 +14,9 @@ import hat from './hat.png?inline';
 
 const speeds: [number,string][] = [
   [0, 'Без задержки (0 мс)'],
-  [80, 'Быстро · 80 мс'],
-  [250, 'Обычно · 250 мс'],
-  [850, 'Медленно · 850 мс'],
+  [80, 'Маленькая (80 мс)'],
+  [250, 'Обычная (250 мс)'],
+  [850, 'Большая (850 мс)'],
 ];
 const speedKey = 'monopoly.botDelay';
 const soundKey = 'monopoly.sound';

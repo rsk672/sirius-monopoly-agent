@@ -44,6 +44,8 @@ export type Player = {
   last_roll?: number[];
   llm?: LLMStats;
   replacement?: string;
+  bot_name?: string;
+  preset?: string;
   out: boolean;
 };
 
@@ -113,6 +115,7 @@ export type Requests = {
 export type MemoryMode = 'planner' | 'adaptive' | 'off';
 
 export type AgentOptions = {
+  preset?: string;
   memory_mode?: MemoryMode;
   style?: string;
 };

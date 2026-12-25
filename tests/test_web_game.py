@@ -60,6 +60,20 @@ class WebGameTests(unittest.TestCase):
         self.assertEqual(state["players"][1]["replacement"], "Опытный бот")
         self.assertEqual(second.strategy.style, "Собирай вокзалы")
 
+    @patch("play.llm_available", return_value=True)
+    def test_custom_names_keep_bot_and_preset_without_the_prompt(self, _available):
+        self.start(["math", "llm", "simple"], player_names=[None, "Ада", "Лёва"],
+                   llm_options=[None, {"preset": "rail", "style": "Мой закрытый текст"}, None])
+        human, math, agent, simple = self.state["players"]
+        self.assertNotIn("bot_name", human)
+        self.assertEqual((math["name"], math["bot_name"]), ("Ада", "Математический бот"))
+        self.assertEqual((agent["name"], agent["bot_name"], agent["preset"]),
+                         ("Лёва", "ИИ-агент (LLM)", "rail"))
+        self.assertNotIn("bot_name", simple)
+        self.assertNotIn("Мой закрытый текст", str(self.state))
+        self.assertEqual(self.send("action", action={"type": "roll"})["players"][1]["bot_name"],
+                         math["bot_name"])
+
     def test_stats_count_only_successful_actions_once(self):
         self.start(["simple"])
         self.assertNotIn("stats", self.state)

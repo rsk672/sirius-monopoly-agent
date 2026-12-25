@@ -33,6 +33,7 @@
   --lime: #f9d87c;
   --on-primary: #2b220e;
   background: var(--bg) radial-gradient(circle at 50% 0, #2d554a, var(--bg) 55%);
+  background-repeat: no-repeat;
 }
 [data-theme=newyear] .mast-inner button,
 [data-theme=newyear] .light { background: #2f584d }

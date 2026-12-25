@@ -1,5 +1,6 @@
 .winter-scene, .frost, .railway { display: none }
-[data-theme=newyear] .hero, [data-theme=newyear] .center { background: #102d4d }
+[data-theme=newyear] .hero { background: linear-gradient(120deg, #19372e, #40341f) }
+[data-theme=newyear] .seatline.current { background: #22382f; border-color: #7c6b3f }
 [data-theme=newyear] .hero-art {
   background: transparent;
   height: 100%;

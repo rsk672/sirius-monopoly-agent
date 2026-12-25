@@ -43,7 +43,7 @@
 .fireworks {
   position: fixed;
   inset: 0;
-  z-index: 49;
+  z-index: 51;
   display: block;
   pointer-events: none;
   image-rendering: pixelated;
@@ -630,11 +630,6 @@ aside .panel:last-child {
 .controls .light { color: var(--ink) }
 .controls .decision { max-width: 100% }
 .center { position: relative }
-[data-theme=newyear] .center { background: linear-gradient(#102d4d 45%, #0e293d 45%) }
-[data-theme=newyear] .board { border-color: #365876; background: #365876 }
-[data-theme=newyear] .center { border-color: #365876 }
-[data-theme=newyear] .tile strong { color: #23657a }
-[data-theme=newyear] .corner { background: #d3edf5 }
 .seatline { width: 100%; text-align: left; overflow-wrap: anywhere }
 .seatline span { min-width: 0 }
 .seatline strong { white-space: nowrap }
@@ -660,6 +655,7 @@ aside .panel:last-child {
     color: #d3ecfc;
   }
   .balance strong { color: #ffda87; font-size: 7.4cqw }
+  [data-theme=newyear] .balance strong { color: var(--lime) }
   .sky .logo, .sky .moscow { display: none }
   .controls {
     position: static;

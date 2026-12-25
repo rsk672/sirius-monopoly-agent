@@ -8,7 +8,7 @@ import { TradeForm } from './TurnPanel';
 import { TileDetails } from './Board';
 import { Dialog, Icon } from './ui';
 import Rules from './Rules';
-import PurchaseSnow from './Snow';
+import Snow, { PurchaseSnow } from './Snow';
 import Fireworks from './Fireworks';
 
 const speeds: [number,string][] = [
@@ -55,10 +55,10 @@ export default function App({ catalog }: {catalog:Catalog}) {
     setPurchase(0);
     setTheme(value);
     document.documentElement.dataset.theme = value;
-    const color = value === 'light' ? '#f4f6fb' : value === 'newyear' ? '#091d2d' : '#171a25';
+    const color = value === 'light' ? '#f4f6fb' : value === 'newyear' ? '#0c1713' : '#171a25';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
     try {
-      localStorage.setItem('monopoly.theme', value);
+      sessionStorage.setItem('monopoly.theme', value);
     } catch {
       // Без доступа к хранилищу тема действует до обновления страницы.
     }
@@ -100,9 +100,9 @@ export default function App({ catalog }: {catalog:Catalog}) {
     try {
       const next = await api(path, body);
       if (next.stats || path === 'new') window.scrollTo(0, 0);
-      if (theme === 'newyear' && game && next.game_id === game.game_id && next.version > game.version) {
+      if (game && next.game_id === game.game_id && next.version > game.version) {
         if (next.last_action === 'accept') setCelebration(value => value + 1);
-        if (path === 'action' && next.last_action === 'buy') setPurchase(value => value + 1);
+        if (theme === 'newyear' && path === 'action' && next.last_action === 'buy') setPurchase(value => value + 1);
       }
       setGame(next);
       setPaused(false);
@@ -137,7 +137,8 @@ export default function App({ catalog }: {catalog:Catalog}) {
 
   return (
     <>
-      {celebration > 0 && <Fireworks key={'deal-' + celebration} sound={sound} />}
+      {theme === 'newyear' && <Snow />}
+      {celebration > 0 && <Fireworks key={'deal-' + celebration} sound={theme === 'newyear' && sound} />}
       {purchase > 0 && <PurchaseSnow key={'buy-' + purchase} />}
       <header className="mast">
         <div className="shell mast-inner">

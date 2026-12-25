@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Catalog, Requests } from './types';
-import { Token, money, usesManualReserve } from './ui';
+import { AgentSettings, Token, money, readAgentOptions, usesManualReserve } from './ui';
 
 const descriptions: Record<string,string> = {
   simple: 'Покупает свободные объекты и участвует в торгах с учётом резерва.',
@@ -10,7 +10,7 @@ const descriptions: Record<string,string> = {
   experienced: 'Собирает районы, блокирует соперников и оценивает доходность строительства.',
   math: 'Считает вероятности попадания, ожидаемую ренту и ценность покупок, торгов и стройки.',
   random: 'Выбирает случайное действие без учёта резерва.',
-  llm: 'Через OpenRouter планирует покупки, торги, сделки, стройку и залоги. Каждые 10 раундов пересматривает резерв. Без ключа играет локально.',
+  llm: 'Через OpenRouter планирует покупки, торги, сделки, стройку и залоги. Нужен ключ API. При ошибке можно повторить ход.',
 };
 
 export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy:boolean; onStart:(options:Requests['new'])=>void}) {
@@ -24,6 +24,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
     const seed = form.get('seed');
     onStart({
       bots: selectedBots,
+      llm_options: selectedBots.map((code, i) => code === 'llm' ? readAgentOptions(form, i) : null),
       seed: seed === '' ? (Date.now() >>> 0) : Number(seed),
       bot_params: showReserve ? { reserve: Number(form.get('reserve')) } : {},
     });
@@ -64,6 +65,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
               )}
             </select>
             <p>{descriptions[code] ?? 'Выбранная стратегия будет управлять этим соперником.'}</p>
+            {code === 'llm' && <AgentSettings index={i} />}
           </article>
         )}
       </div>
@@ -79,7 +81,7 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
           )}
         </div>
         <button className="primary" disabled={busy}>
-          {busy && selectedBots.includes('llm') ? 'ИИ выбирает резерв…' : 'Начать партию →'}
+          {busy && selectedBots.includes('llm') ? 'Начинаем партию…' : 'Начать партию →'}
         </button>
       </div>
     </form>

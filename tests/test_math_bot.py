@@ -92,11 +92,11 @@ class MathBotTests(unittest.TestCase):
 
 
 class IntegrationTests(unittest.TestCase):
-    def test_experienced_and_llm_fallback_still_available(self):
+    def test_experienced_and_llm_are_separate_players(self):
         experienced = BotConfig("E", "experienced", {}).create(0, 42)
         llm = BotConfig("B", "llm", {"max_requests": 0}).create(1, 42)
         self.assertIsInstance(experienced.strategy, ExperiencedBot)
-        self.assertIsInstance(llm.strategy.fallback_bot, ExperiencedBot)
+        self.assertFalse(hasattr(llm.strategy, "fallback_bot"))
 
     def test_example_lineups(self):
         root = Path(__file__).resolve().parents[1]

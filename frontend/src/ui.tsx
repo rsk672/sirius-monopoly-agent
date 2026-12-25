@@ -1,11 +1,57 @@
-import { useEffect, useRef } from 'react';
-import type { Modal } from './types';
+import { useEffect, useRef, useState } from 'react';
+import { strategies } from './strategies';
+import type { AgentOptions, MemoryMode, Modal } from './types';
 
 const formatter = new Intl.NumberFormat('ru-RU');
 export const money = (n: number) => formatter.format(n) + '\u00a0$';
 
 export function usesManualReserve(code: string) {
   return !['llm', 'smart', 'math', 'random'].includes(code);
+}
+
+export const memoryNames = {
+  planner: 'Долгосрочная цель и история сделок',
+  adaptive: 'Только история сделок',
+  off: 'Без памяти',
+} satisfies Record<MemoryMode, string>;
+
+export function readAgentOptions(form: FormData, index: number): AgentOptions {
+  const mode = form.get('memory' + index) as MemoryMode;
+  const style = String(form.get('style' + index) ?? '').trim();
+  // Отсутствие style оставляет LLM_STYLE сервера, пустая строка отключает его.
+  const inherit = form.get('preset' + index) === 'server' && !style;
+  return { memory_mode: mode, style: inherit ? undefined : style };
+}
+
+export function AgentSettings({ index }: { index: number }) {
+  const [preset, setPreset] = useState('server');
+  const [draft, setDraft] = useState('');
+  const selected = strategies.find(s => s.id === preset);
+  const text = selected ? selected.text ?? '' : draft;
+  return <div className="agent-settings">
+    <label>Память ИИ
+      <select name={'memory' + index} defaultValue="planner">
+        {Object.entries(memoryNames).map(([id, label]) =>
+          <option key={id} value={id}>{label}</option>
+        )}
+      </select>
+    </label>
+    <label>Стратегия агента
+      <select name={'preset' + index} value={preset} onChange={event => setPreset(event.target.value)}>
+        {strategies.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+        <option value="custom">Свой текст</option>
+      </select>
+    </label>
+    <label>Инструкция · {text.length}/400
+      <textarea name={'style' + index} rows={text ? 5 : 2} maxLength={400} value={text}
+        onChange={event => {
+          setDraft(event.target.value);
+          setPreset('custom');
+        }}
+        placeholder={preset === 'server' ? 'Используется LLM_STYLE сервера, если задан' :
+          'Например, собирай станции и вкладывай ренту в дома'} />
+    </label>
+  </div>;
 }
 
 export function Token({ id }: {id:number}) {

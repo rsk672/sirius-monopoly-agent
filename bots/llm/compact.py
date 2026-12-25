@@ -8,10 +8,26 @@ from bots.llm.state import FIELDS, completes_street
 from bots.llm.strategy import TARGETS
 
 DEFAULT_STYLE = (
-    "Заработай на сети четырёх станций. Инициируй выкуп станций у соперников, пока они продают. "
-    "Сохрани ресурс на блокировку чужой стройки. Подбирай участки ДО того, как они станут последними. "
-    "Покупка у банка ценнее переплаты за чужой актив. Защищай блоки и сеть. "
-    "При закрытом рынке собирай ренту и держи капитал. Полная улица — повод сразу строить."
+    "Играй от владения. Собирай активы у банка и удерживай их: каждый участок оставляет тебе "
+    "шанс на стройку и закрывает этот шанс другим. Цель — доходная улица или сеть, а не "
+    "наличные и не количество сделок.\n\n"
+    "Сначала покупай доступные клетки у банка. Торгуйся на аукционах, особенно за части твоих "
+    "групп, станции и блокирующие участки. Держи хотя бы одну станцию. Защита от ренты на "
+    "всём поле ценнее разового дохода. При нехватке денег используй залог — он сохраняет "
+    "владение.\n\n"
+    "Ты продавец. Если деньги прямо сейчас не нужны для собственной стройки или спасения от "
+    "банкротства, предпочитай reject. Раздавая по одному «лишнему» участку, теряешь целые "
+    "группы. Станции и блоки особенно ценны. Защити их даже при щедром предложении. Counter "
+    "продаст актив без второго подтверждения.\n\n"
+    "Ты покупатель. Проявляй инициативу, если видишь путь к регулярной ренте. В начале "
+    "выгодно выкупить одиночную долю по разумной цене, пока продавец ещё не держит последний "
+    "участок. Если соперник требует огромную премию, спокойно откажись и продолжай собирать "
+    "свободное. Смотри на разницу в капитале — твоя переплата обогащает конкурента. Дорогая "
+    "покупка имеет смысл только при быстрой окупаемости. Не меняй цель ради случайного "
+    "предложения.\n\n"
+    "На собранной улице застраивай участки до броска. Стремись быстро выйти на три дома на "
+    "каждом, затем на отели. Учитывай фактическую угрозу ренты и доступные залоги. В конце "
+    "сравнивай капитал и оставшееся время. Нет хороших вложений — roll."
 )
 
 RULES = (
@@ -34,21 +50,6 @@ def brief(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def street_info(s, lot, buyer, price):
-    """Факты о полном комплекте. Здесь нет правил выбора цены или хода."""
-    if not completes_street(s, buyer, lot):
-        return None
-    ids = GROUPS[BOARD[lot].group]
-    redeem = sum(BOARD[i].mortgage + BOARD[i].interest for i in ids if s["mortgaged"][i])
-    return dict(
-        buyer=buyer,
-        street=ids,
-        cash_after_price_and_redemption=s["players"][buyer]["cash"] - price - redeem,
-        cost_of_three_each=sum(3 * BOARD[i].build for i in ids),
-        rent_with_three_each=[BOARD[i].rents[3] for i in ids],
-    )
-
-
 def actions(s, options):
     lines = []
     for kind, limits in options.items():
@@ -63,7 +64,7 @@ def actions(s, options):
         elif kind == "limit":
             desc = "потолок торгов, автоматический шаг 10, границы " + brief(limits["amount"])
         elif kind == "counter":
-            desc = "встречная цена в границах " + brief(limits["price"])
+            desc = "продать по своей цене, если её примут. Границы " + brief(limits["price"])
         elif "lot_to_bank_amount" in limits:
             desc = "lot:сумма " + brief(limits["lot_to_bank_amount"])
         else:
@@ -90,7 +91,8 @@ def ledger(s, options):
             who = "свободно" if owner < 0 else ("моё" if owner == s["me"] else "P" + str(owner))
             mark = "*" if s["mortgaged"][i] else ""
             rent = f" рента {s['rent'][i]}" if s["rent"][i] else ""
-            parts.append(f"{i}({BOARD[i].price}){mark} {who}{rent}")
+            houses = f" ур.{s['levels'][i]}" if s["levels"][i] else ""
+            parts.append(f"{i}({BOARD[i].price}){mark} {who}{houses}{rent}")
         mine = sum(s["owners"][i] == s["me"] for i in ids)
         tile = BOARD[ids[0]]
         if tile.kind == "lot":
@@ -119,19 +121,17 @@ def position(s, options):
         ledger(s, options),
     ]
     if focus.get("target"):
-        lines.append("Прежняя цель " + str(focus["target"]) + ". " + str(focus.get("thesis", "")))
+        target = focus["target"]
+        lines.append("Прежняя цель " + target)
+        ids = TARGETS.get(target)
+        if ids:
+            missing = [i for i in ids if s["owners"][i] != me]
+            lines.append(f"Сейчас для этой цели недостаёт {missing}." if missing else "Цель уже собрана.")
     if focus.get("last_responses"):
         lines.append("Ответы по цели " + brief(focus["last_responses"]))
     if mem.get("last_reply"):
         lines.append("Переговоры " + brief(mem["last_reply"]))
-    if s["phase"] == "reply":
-        t = s["trade"]
-        role = "Ты покупаешь" if me == t["from"] else "Ты продаёшь"
-        lines.append(f"{role} №{t['lot']} за {t['price']}. Покупатель {t['from']}, продавец {t['to']}.")
-        unlock = street_info(s, t["lot"], t["from"], t["price"])
-        if unlock:
-            lines.append("Эта сделка даёт покупателю всю улицу! " + brief(unlock))
-    elif s["phase"] in ("buy", "auction"):
+    if s["phase"] in ("buy", "auction"):
         lot = mine["pos"] if s["phase"] == "buy" else s["auction"]["lot"]
         lines.append(f"Участок №{lot}, номинал {BOARD[lot].price}.")
         if s["phase"] == "auction":
@@ -148,16 +148,14 @@ def position(s, options):
         if ends:
             lines.append("Продажа даст полную улицу [lot,buyer] " + brief(ends))
     if "offer" in options:
-        ends = [i for i in options["offer"]["price_by_lot"] if completes_street(s, me, i)]
-        if ends:
-            lines.append("Покупка даст тебе полную улицу " + brief(ends))
+        lines.append(portfolio.purchase_outcomes(s, options["offer"]["price_by_lot"]))
     lines.append("Допустимые действия\n" + actions(s, options))
     if s["phase"] == "roll":
         lines.append(
             "До броска можно провести несколько сделок и строек подряд без потери хода. "
             "Бросок закрывает это окно. Для выкупа не надо стоять на участке. "
             "Приоритет — доход до следующего попадания. Что можно сделать уже сейчас? "
-            "Для выкупа у другого игрока выбери offer. Предложи ему причину согласиться. "
+            "Для выкупа у другого игрока выбери offer. Сравни цену с номиналом и затратами на дома. "
             "Сверь номер участка с offer, после отказа пересмотри цену или объект. "
             "Если полезных действий нет, roll."
         )
@@ -215,8 +213,10 @@ def messages(s, options, history, review):
         )
     if s["phase"] == "roll":
         view += (
-            "\nВерхняя граница цены — бюджет, не совет. Номинал заложенного участка завышает его ценность. "
-            "Если продавец уже отклонил лучшую цену, что изменилось? Не трать время на бесполезные торги. "
+            "\nМаксимум offer — все доступные деньги, это не оценка актива. Номинал заложенного участка завышает его ценность. "
+            "Прежде чем повышать цену, проверь, что покупка действительно закроет группу. "
+            "Встречная цена продавца лишь его пожелание. Сравни переплату с будущей рентой. "
+            "Если прежнюю заявку уже отклонили, что изменилось? "
             "Когда не видишь выгодной сделки или стройки, roll сохраняет капитал и даёт шанс купить у банка."
         )
     view += "\n" + portfolio.receipts(s, options, history)

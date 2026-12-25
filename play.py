@@ -74,6 +74,8 @@ class GameSession:
     last_action: str | None = None
     agent_failed: bool = False
     replacements: set[int] = field(default_factory=set)
+    # Отдельные подписи для интерфейса. Текст инструкции ИИ хранится только у бота.
+    bot_labels: dict[int, dict[str, str]] = field(default_factory=dict)
     analytics: GameAnalytics = field(init=False)
 
     def __post_init__(self):
@@ -116,6 +118,8 @@ def table(session):
     for player in game.players:
         if player.id in session.replacements:
             state["players"][player.id]["replacement"] = BOTS["experienced"]["name"]
+        elif player.id in session.bot_labels:
+            state["players"][player.id].update(session.bot_labels[player.id])
         stats = llm_stats(game, player)
         if stats is not None:
             state["players"][player.id]["llm"] = stats
@@ -161,12 +165,16 @@ def new_session(body):
         return name
 
     players = [Player(id=0, name=player_name(0) or "Вы")]
+    bot_labels = {}
 
     for seat, code in enumerate(codes, start=1):
         if not isinstance(code, str) or code not in BOTS:
             raise ValueError("Выберите бота из списка.")
         custom_name = player_name(seat)
         name = custom_name or BOTS[code]["name"]
+        bot_labels[seat] = {}
+        if custom_name and custom_name != BOTS[code]["name"]:
+            bot_labels[seat]["bot_name"] = BOTS[code]["name"]
         if not custom_name and codes.count(code) > 1:
             name += f" {codes[:seat].count(code)}"
         if any(p.name.casefold() == name.casefold() for p in players):
@@ -175,13 +183,18 @@ def new_session(body):
         agent_options = options[seat - 1]
         if code == "llm" and agent_options is not None:
             if (not isinstance(params, dict) or not isinstance(agent_options, dict)
-                    or agent_options.keys() - {"memory_mode", "style"}):
+                    or agent_options.keys() - {"memory_mode", "style", "preset"}):
                 raise ValueError("Проверьте параметры ИИ.")
             params = {**params, **agent_options}
+            preset = params.pop("preset", None)
+            if preset is not None:
+                if not isinstance(preset, str) or not preset.isascii() or not preset.isalpha() or len(preset) > 24:
+                    raise ValueError("Проверьте название стратегии ИИ.")
+                bot_labels[seat]["preset"] = preset
         bot = BotConfig(name, code, params)
         players.append(bot.create(seat, seed))
     game = Game(players, seed=seed)
-    session = GameSession(game)
+    session = GameSession(game, bot_labels=bot_labels)
 
     def log_event(entry):
         session.analytics.collect_log(entry)

@@ -683,3 +683,53 @@ aside .panel:last-child {
   .row h3 { font-size: 18px }
   .seatline .token { font-size: 16px }
 }
+
+.seatline .strategy-label, .scores .strategy-label {
+  display: block;
+  color: var(--lime);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.scores .strategy-label { margin-top: 4px }
+
+/* Уведомление остаётся над кубиками и не перекрывает кнопки хода. */
+.center:has(.card-notice) .sky :is(.logo, .moscow) { visibility: hidden }
+.card-notice {
+  position: absolute;
+  z-index: 1;
+  inset: 23% 5% auto;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: flex-start;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--lime);
+  box-shadow: 0 6px 24px #0b132866;
+  border-radius: 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.card-notice [role=status] { flex: 1; min-width: 0; padding: 14px 0 14px 18px }
+.card-notice small {
+  display: flex;
+  align-items: center;
+  gap: .45em;
+  color: var(--lime);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.card-notice small .material-symbols-rounded { flex: none; font-size: 1.3em }
+.card-notice strong { display: block; margin-top: 5px; font-size: clamp(16px, 3cqw, 23px); line-height: 1.2 }
+.card-notice button { flex: none; width: 42px; height: 42px; display: grid; place-items: center }
+.card-notice button .material-symbols-rounded { font-size: 20px }
+
+@media (max-width:680px) {
+  .card-notice { inset: auto 3% 5%; transform: none }
+  .card-notice [role=status] { padding: 10px 0 10px 12px }
+  .card-notice small { font-size: 12px }
+  .card-notice strong { font-size: clamp(14px, 4vw, 17px) }
+  .card-notice button { width: 36px; height: 38px }
+}

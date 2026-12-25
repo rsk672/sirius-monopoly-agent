@@ -1,7 +1,7 @@
 import type { Catalog, TableProps, Tile } from './types';
 import Board from './Board';
 import TurnPanel from './TurnPanel';
-import { Icon, Token, money } from './ui';
+import { Icon, Token, money, playerLabel, StrategyLabel, DialogTitle } from './ui';
 
 function AssetMark({catalog,tile,index}: {catalog:Catalog;tile:Tile;index:number}) {
   if (tile.kind === 'lot') {
@@ -21,7 +21,7 @@ export function Assets({catalog,game,onModal,onAction,busy,owner=0}: TableProps 
   const raisingCash=mine && actor===owner && due>player.cash;
   const lots = game.owners.flatMap((id,i)=>id===owner?[i]:[]);
   return <>
-    <h2>{mine?'Ваше имущество':'Имущество · '+player.name}</h2>
+    <DialogTitle>{mine?'Ваше имущество':'Имущество · '+playerLabel(player)}</DialogTitle>
     {raisingCash ? <>
       <p>На руках {money(player.cash)} · Не хватает <strong>{money(due-player.cash)}</strong></p>
       <p>Заложенный объект не приносит ренту. Для залога улицы сначала продайте все постройки её района.</p>
@@ -69,12 +69,12 @@ export default function Table(props:TableProps) {
       <section className="panel">
         <div className="row"><h3>Игроки</h3><small>Раунд {game.round} / {catalog.cap}</small></div>
         {game.players.map(p=><button key={p.id} disabled={busy}
-          title={'Посмотреть имущество · '+p.name}
+          title={'Посмотреть имущество · '+playerLabel(p)}
           onClick={()=>onModal({kind:'assets',owner:p.id})}
           className={'seatline tone-'+p.id+(p.id===actor && game.phase!=='end'?' current':'')}>
           <Token id={p.id}/>
           <span><b>{p.name}</b>
-            {p.replacement && <small>Теперь играет {p.replacement}</small>}
+            <StrategyLabel player={p} />
             <small>{p.llm?.result ?? (p.out?'Выбыл':(p.jail?'В тюрьме':catalog.board[p.pos].name)+' · '+game.owners.filter(id=>id===p.id).length+' влад.')}</small>
           </span>
           <strong>{money(p.cash)}</strong>

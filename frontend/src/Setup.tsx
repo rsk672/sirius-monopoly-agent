@@ -1,17 +1,18 @@
 import { useState } from 'react';
 import type { Catalog, Requests } from './types';
 import { AgentSettings, Icon, Token, money, readAgentOptions } from './ui';
+import Skyline from './Skyline';
 import { WinterScene } from './Winter';
 
 const descriptions: Record<string, string> = {
-  simple: 'Покупает свободные участки и участвует в торгах.',
-  build: 'Выкупает недостающие участки и строит дома.',
-  trading: 'Предлагает сделки, чтобы собрать улицы одного цвета.',
-  smart: 'Планирует расходы и торгуется за участки.',
-  experienced: 'Собирает районы и мешает соперникам строить.',
-  math: 'Сравнивает доход от ренты и вероятность визита соперников.',
-  random: 'Выбирает случайное действие из доступных.',
-  hunter: 'Скупает улицы, которых не хватает самому слабому сопернику.',
+  simple: 'Покупает свободные участки. На торгах не платит больше цены на поле.',
+  build: 'Выкупает последнюю улицу района и начинает строить дома.',
+  trading: 'Предлагает сделки, чтобы собрать все улицы одного цвета.',
+  smart: 'Готов переплатить за последнюю улицу в районе. В ответ на сделку может поднять цену.',
+  experienced: 'Скупает участки, мешает соперникам собрать монополию и строит по 3–4 дома.',
+  math: 'Считает, как часто соперники попадут на участок и сколько ренты он принесёт.',
+  random: 'Решает случайно, покупать ли участок, делать ставку или пасовать.',
+  hunter: 'После 20-го раунда перехватывает участки, нужные игроку с наименьшим капиталом.',
   arena: 'Оценивает ходы с помощью модели, обученной на партиях ботов.',
   llm: 'Следует вашей инструкции. Если модель недоступна или лимит исчерпан, её заменит опытный бот.',
 };
@@ -19,10 +20,24 @@ const descriptions: Record<string, string> = {
 type Props = {
   catalog: Catalog;
   busy: boolean;
+  theme: string;
   onStart: (options: Requests['new']) => void;
 };
 
-export default function Setup({ catalog, busy, onStart }: Props) {
+function BotName({index, placeholder}: {index:number; placeholder:string}) {
+  const [name, setName] = useState('');
+  return <details>
+    <summary>
+      <span className="name-preview">{name.trim() ? name.trim() + ' · изменить имя' : 'Задать имя'}</span>
+      <span className="name-edit">Имя соперника</span>
+    </summary>
+    <input aria-label={'Имя соперника ' + (index + 1)} name="name" maxLength={24}
+      value={name} onChange={event => setName(event.target.value)}
+      placeholder={placeholder} autoComplete="off" />
+  </details>;
+}
+
+export default function Setup({ catalog, busy, theme, onStart }: Props) {
   const [count, setCount] = useState(1);
   const [bots, setBots] = useState(['simple', 'experienced', 'math']);
   const selected = bots.slice(0, count);
@@ -40,7 +55,10 @@ export default function Setup({ catalog, busy, onStart }: Props) {
 
   return <form className="setup" onSubmit={start}>
     <section className="hero">
-      <div className="hero-art"><WinterScene banner /></div>
+      <div className="hero-art">
+        {theme === 'dark' && <Skyline banner />}
+        {theme === 'newyear' && <WinterScene banner />}
+      </div>
       <div className="hero-text">
         <h1>Москва</h1>
         <p>Покупайте улицы, заключайте сделки<br/>и стройте дома.</p>
@@ -66,7 +84,7 @@ export default function Setup({ catalog, busy, onStart }: Props) {
         const suffix = duplicate ? ' ' + selected.slice(0, i + 1).filter(c => c === code).length : '';
         return <div key={i} className="seat">
           <label className="seat-name" htmlFor={'bot-' + i}><Token id={i+1} />{label}</label>
-          <select id={'bot-' + i} value={code} onChange={event => {
+          <select id={'bot-' + i} aria-describedby={'bot-info-' + i} value={code} onChange={event => {
             const value = event.target.value;
             setBots(bots.map((bot, j) => i === j ? value : bot));
           }}>
@@ -76,12 +94,8 @@ export default function Setup({ catalog, busy, onStart }: Props) {
             </option>)}
           </select>
           <div className="bot-info">
-            <p>{descriptions[code]}</p>
-            <details>
-              <summary>Задать имя</summary>
-              <input aria-label={'Имя соперника ' + (i + 1)} name="name" maxLength={24}
-                placeholder={catalog.bots[code] + suffix} autoComplete="off" />
-            </details>
+            <p id={'bot-info-' + i} aria-live="polite">{descriptions[code]}</p>
+            <BotName index={i} placeholder={catalog.bots[code] + suffix} />
           </div>
           {code === 'llm' && <><AgentSettings index={i} />
             <p>Промпт и данные партии передаются через OpenRouter. Не указывайте личные данные.</p></>}

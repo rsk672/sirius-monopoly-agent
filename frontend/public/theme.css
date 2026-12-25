@@ -123,9 +123,10 @@ small { color: var(--muted) }
   z-index: -1;
   inset: 0 0 0 auto;
   width: 59%;
-  background: url(/town.svg) center / cover;
+  background: center / cover no-repeat;
   mask-image: linear-gradient(90deg, transparent, black 28%);
 }
+.hero-art .sky { height: 100% }
 [data-theme=light] .hero-art { background-image: url(/moscow-day.svg) }
 .hero-text { padding: clamp(24px, 3.2vw, 46px); width: 52% }
 .hero h1 { font: 700 clamp(46px, 5.6vw, 80px)/1 Georgia, serif; letter-spacing: -.04em }
@@ -148,7 +149,9 @@ small { color: var(--muted) }
 }
 .seat-name { font-size: 17px }
 .seat p, .launch p { font-size: 15px; color: var(--muted) }
+.bot-info { min-width: 0; overflow-wrap: anywhere }
 .bot-info summary { width: fit-content; color: var(--lime); cursor: pointer; font-size: 14px; padding: 4px 0 }
+.bot-info details[open] .name-preview, .bot-info details:not([open]) .name-edit { display: none }
 .bot-info input { margin-top: 6px }
 .agent-settings { grid-column: 2/-1; display: grid; grid-template-columns: 1fr 1fr; gap: 14px }
 .agent-settings label { min-width: 0 }
@@ -165,7 +168,8 @@ dialog {
   color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 16px;
-  padding: clamp(16px, 3vw, 26px);
+  --dialog-pad: clamp(16px, 3vw, 26px);
+  padding: 0 var(--dialog-pad) var(--dialog-pad);
   overflow-wrap: anywhere;
   --dialog-gap: 14px;
 }
@@ -176,6 +180,17 @@ dialog:not(.rulebook)[open], dialog:not(.rulebook) form {
   gap: var(--dialog-gap);
 }
 dialog:not(.rulebook) > * { flex: none }
+dialog:not(.rulebook) .dialog-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-inline: calc(-1 * var(--dialog-pad));
+  padding: 14px var(--dialog-pad);
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.dialog-heading h2 { min-width: 0; line-height: 1.18 }
+.dialog-heading button { flex-shrink: 0 }
 dialog form button { width: 100% }
 dialog .tools { margin: 0 }
 dl { display: grid; grid-template-columns: 1fr auto; gap: 7px; font-size: 15px; margin: 0 }

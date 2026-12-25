@@ -3,6 +3,20 @@
 from engine import BOARD, GROUPS, STATIONS, UTILITIES
 
 
+def trade_balance(s, lot, price, buyer, seller):
+    """Деньги и капитал после сделки. Если есть залог, покупатель пока оставляет его."""
+    tile = BOARD[lot]
+    interest = tile.interest if s["mortgaged"][lot] else 0
+    book = tile.price - (tile.mortgage + interest if s["mortgaged"][lot] else 0)
+    return dict(
+        buyer_cash=s["players"][buyer]["cash"] - price - interest,
+        seller_cash=s["players"][seller]["cash"] + price,
+        mortgage_interest=interest,
+        buyer_capital_delta=book - price - interest,
+        seller_capital_delta=price - book,
+    )
+
+
 def network(s, owner, lots=STATIONS):
     """Сколько заплатят за одно попадание на каждую клетку этой сети."""
     owned = [j for j in lots if s["owners"][j] == owner]

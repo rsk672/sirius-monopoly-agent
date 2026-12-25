@@ -1,10 +1,8 @@
 """Игры учителей. Для прогноза победы и отклика продавца нужны разные метки."""
 
-import argparse
 import json
 import random
 from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
 
 from bots.bots import BotConfig, bot_step
 from engine import BOARD, GROUPS, Game
@@ -73,28 +71,9 @@ def simulate(seed):
     return seed, codes, samples, offers, game.winner_ids
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("out", type=Path)
-    parser.add_argument("--games", type=int, default=6000)
-    parser.add_argument("--start", type=int, default=1400000)
-    parser.add_argument("--workers", type=int, default=6)
-    args = parser.parse_args()
-    if args.games < 1 or args.workers < 1:
-        parser.error("Число партий и процессов должно быть положительным.")
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    total = prices = 0
-    with ProcessPoolExecutor(args.workers) as pool, args.out.open("x") as out:
-        for i, row in enumerate(
-            pool.map(simulate, range(args.start, args.start + args.games), chunksize=6), 1
-        ):
-            total += len(row[2])
-            prices += len(row[3])
+def collect(path, count, workers):
+    """Фиксированный диапазон стартов не пересекается с обучением CEM и проверкой."""
+    seeds = range(1_400_000, 1_400_000 + count)
+    with ProcessPoolExecutor(workers) as pool, path.open("x", encoding="utf-8") as out:
+        for row in pool.map(simulate, seeds, chunksize=6):
             out.write(json.dumps(row, separators=(",", ":")) + "\n")
-            if i % 500 == 0 or i == args.games:
-                out.flush()
-                print(i, total, prices, flush=True)
-
-
-if __name__ == "__main__":
-    main()

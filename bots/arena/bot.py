@@ -7,15 +7,14 @@ from pathlib import Path
 
 from engine import BOARD, GROUPS
 
-from .value import DISTRICTS, INDEX, NAMES, describe, purchase_features
+from .value import DISTRICTS, INDEX, NAMES, describe
 
-MODELS = Path(__file__).with_name("models")
-BUILTIN = ("pair_eff", "value", "champion", "capital_cem")
+MODEL = Path(__file__).with_name("models") / "champion.json"
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=4)
 def load(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def district(game, player, k):
@@ -33,35 +32,19 @@ def replace(state, k, lot, level):
 class ArenaBot:
     """У каждого участника своя память на одну партию. Веса общие только для чтения."""
 
-    def __init__(self, model_path=None, reserve=None, trade=True, policy=None, station_offers=True):
-        # Веб-клиент передаёт JSON. Произвольные пути доступны только локальному CLI.
-        if isinstance(model_path, str):
-            if model_path not in BUILTIN:
-                raise ValueError("Укажите имя встроенной модели.")
-            model_path = MODELS / (model_path + ".json")
-        if model_path is not None and not isinstance(model_path, Path):
-            raise ValueError("Ожидалось имя модели.")
-        data = load(str((model_path or MODELS / "pair_eff.json").resolve()))
-        if not isinstance(trade, bool) or not isinstance(station_offers, bool):
-            raise TypeError("trade и station_offers должны быть логическими значениями.")
-        if policy is not None and (
-            not isinstance(policy, dict)
-            or not all(type(x) in (float, int) and x >= 0 and isfinite(x) for x in policy.values())
+    def __init__(self, model_path=MODEL, *, reserve=None, policy=None):
+        # Общий reserve из формы игнорируем. Стоимость потери резерва задаёт модель.
+        # Другой файл весов разрешён только из Python, без путей из веб-запроса.
+        if not isinstance(model_path, Path):
+            raise TypeError("Путь к весам доступен только при локальном обучении.")
+        data = load(model_path)
+        self.seller = data["seller"]
+        params = data["policy"] if policy is None else policy
+        if not isinstance(params, dict) or not all(
+            type(x) in (float, int) and x >= 0 and isfinite(x) for x in params.values()
         ):
             raise ValueError("Параметры стратегии должны быть конечными неотрицательными числами.")
-        self.use_trade = trade
-        self.station_offers = station_offers
-        self.yield_lot = data.get("yield_lot", False)
-        self.delta = data.get("purchase_delta")
-        self.seller = {
-            int(k): [
-                (int(price), p, c)
-                for price, (p, c, n) in sorted(table.items(), key=lambda item: int(item[0]))
-                if n
-            ]
-            for k, table in data["seller"].items()
-        }
-        self.params = dict(data["policy"] if policy is None else policy)
+        self.params = params.copy()
         self.w = tuple(data["weights"][k] for k in NAMES)
         if self.w[0] <= 0 or not all(isfinite(x) for x in self.w):
             raise ValueError(
@@ -114,10 +97,6 @@ class ArenaBot:
     def bid(self, g, p):
         a = g.auction
         j = a["lot"]
-        # У этого варианта плана две альтернативы: купить или уступить.
-        # Если денег не хватало, купить было нельзя и бот участвует в торгах.
-        if self.yield_lot and g.active == p.id and p.cash >= BOARD[j].price:
-            return {"type": "pass"}
         key = (g.round, g.active, j, tuple(g.owners), p.cash, tuple(g.mortgaged))
         if key != self.auction_key:
             self.auction_key = key
@@ -164,8 +143,6 @@ class ArenaBot:
     def offer(self, g, p):
         best = None
         for j in g.sale_lots(p):
-            if not self.station_offers and BOARD[j].kind == "station":
-                continue
             if g.mortgaged[j]:
                 continue
             seller = g.owners[j]
@@ -224,7 +201,7 @@ class ArenaBot:
             score = gain * self.par("redeem") - self.spend(p.cash, price)
             if score > best:
                 best, action = score, {"type": "redeem", "lot": j}
-        if self.use_trade and "offer" in g.actions():
+        if "offer" in g.actions():
             offer = self.offer(g, p)
             if offer and offer[0] > best:
                 _, key, pct, action = offer
@@ -240,14 +217,8 @@ class ArenaBot:
             t = BOARD[p.pos]
             if p.cash < t.price:
                 return {"type": "auction"}
-            if self.delta is not None:
-                # Опциональная модель разницы наград от покупки и аукциона.
-                x = purchase_features(game)
-                buy = sum(w * x[k] for k, w in self.delta.items()) >= 0
-            else:
-                buy = self.purchase(game, p.id, p.pos) * self.par("buy") >= self.spend(
-                    p.cash, t.price
-                )
+            gain = self.purchase(game, p.id, p.pos) * self.par("buy")
+            buy = gain >= self.spend(p.cash, t.price)
             return {"type": "buy" if buy else "auction"}
         if phase == "auction":
             return self.bid(game, p)

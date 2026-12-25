@@ -79,24 +79,3 @@ def features(cash, districts):
         for i, a in enumerate(v):
             x[i] += a
     return x
-
-
-def purchase_features(game):
-    """Только открытые сведения на момент решения до начала аукциона."""
-    p = game.actor
-    j = p.pos
-    group = DISTRICTS[INDEX[j]]
-    opponents = [q for q in game.players if q.id != p.id and not q.out]
-    return {
-        "bias": 1,
-        "price": BOARD[j].price / 200,
-        "cash": min(p.cash / 1000, 3),
-        "station": int(BOARD[j].kind == "station"),
-        "utility": int(BOARD[j].kind == "utility"),
-        "our_share": sum(game.owners[t] == p.id for t in group),
-        "highest_share": max(sum(game.owners[t] == q.id for t in group) for q in opponents),
-        "rivals": sum(q.cash >= BOARD[j].price for q in opponents),
-        "early": int(game.round <= 5),
-        "blocked": int(p.cash - BOARD[j].price < 200),
-        "stations_owned": sum(game.owners[t] == p.id for t in STATIONS),
-    }

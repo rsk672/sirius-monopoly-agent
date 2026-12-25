@@ -1,9 +1,7 @@
 """Обучение V по победителю партии. Параметры нормировки одинаковы для всех мест."""
 
-import argparse
 import json
 from collections import Counter
-from pathlib import Path
 
 import numpy as np
 from scipy.optimize import minimize
@@ -16,7 +14,7 @@ from .value import NAMES, encode, features
 def pack(records):
     samples, outcome, mask = [], [], []
     for _, _, positions, _, winners in records:
-        for _, _, cash, owners, levels, pledged in positions:
+        for _, _, cash, owners, levels, pledged, *_ in positions:
             samples.append(
                 [
                     features(c, encode(owners, levels, pledged, i)) if c >= 0 else [0] * len(NAMES)
@@ -53,63 +51,43 @@ def fit(train):
 def acceptance(train):
     # Априорное сглаживание защищает от нулевых оценок в редких ячейках.
     events = Counter((a, b, c, r) for row in train for a, b, c, r in row[3])
-    output = {}
+    output = []
     for complete in (0, 1):
         for shared in (0, 1):
-            table = {}
+            table = []
             for price in SELL_GRID:
                 key = complete, shared, round(100 * price)
                 yes, other, no = [events[key + (r,)] for r in ("accept", "counter", "reject")]
-                table[str(key[-1])] = [
-                    round((yes + 1) / (yes + no + other + 3), 5),
-                    round((other + 1) / (yes + no + other + 3), 5),
-                    yes + other + no,
-                ]
-            output[str(2 * complete + shared)] = table
+                if yes + other + no:
+                    table.append(
+                        [
+                            key[-1],
+                            round((yes + 1) / (yes + no + other + 3), 5),
+                            round((other + 1) / (yes + no + other + 3), 5),
+                        ]
+                    )
+            # Индекс 2 * complete + shared, строки — цена в %, P(согласие), P(встречное).
+            output.append(table)
     return output
 
 
-def metrics(data, w):
-    x, y, mask = data
-    p = softmax(x @ w + mask, axis=1)
-    return {
-        "positions": len(x),
-        "four_alive": int(np.sum((mask == 0).all(1))),
-        "loss": float(-(np.log(p.clip(1e-12)) * y).sum() / len(x)),
-        "top1": float(y[np.arange(len(y)), p.argmax(1)].mean()),
-    }
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("input", type=Path)
-    parser.add_argument("out", type=Path)
-    args = parser.parse_args()
-    with args.input.open() as f:
+def fit_model(path):
+    with path.open(encoding="utf-8") as f:
         rows = [json.loads(line) for line in f]
-    n = len(rows)
-    if n < 30 or len({r[0] for r in rows}) != n:
-        parser.error("Нужно хотя бы 30 партий без повторяющихся seed.")
-    train, valid, test = rows[: n * 8 // 10], rows[n * 8 // 10 : n * 9 // 10], rows[n * 9 // 10 :]
+    if len(rows) < 30 or len({r[0] for r in rows}) != len(rows):
+        raise ValueError("Нужно хотя бы 30 партий без повторяющихся seed.")
+    # Все позиции одной партии принадлежат только одной выборке.
+    cut = len(rows) * 8 // 10
+    train, test = rows[:cut], rows[cut:]
     w = fit(pack(train))
     if w[0] <= 0:
-        parser.error("Обучение дало неположительный вес cash. Нужна более крупная выборка.")
-    results = {
-        "train_games": len(train),
-        "offers": sum(len(r[3]) for r in train),
-        "validation": metrics(pack(valid), w),
-        "test": metrics(pack(test), w),
-    }
-    model = {
+        raise ValueError("Обучение дало неположительный вес cash. Нужна более крупная выборка.")
+    x, y, mask = pack(test)
+    logits = x @ w + mask
+    loss = (logsumexp(logits, axis=1) - (logits * y).sum(1)).mean()
+    print(f"Log loss на {len(test)} отложенных партиях: {loss:.4f}")
+    return {
         "weights": dict(zip(NAMES, w.tolist())),
         "seller": acceptance(train),
         "policy": {},
-        "data": results,
     }
-    args.out.parent.mkdir(exist_ok=True, parents=True)
-    args.out.write_text(json.dumps(model, indent=2) + "\n")
-    print(results, model["weights"])
-
-
-if __name__ == "__main__":
-    main()

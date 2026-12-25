@@ -83,7 +83,7 @@ small { color: var(--muted) }
 .mast-inner { height: 74px; gap: 8px }
 .mast-inner>button { font-size: 15px; background: transparent; padding-inline: 12px }
 .mast-inner>button:hover, .mast-inner .new-game { background: var(--field) }
-.brand { font-size: 22px; font-weight: 780; margin-right: auto; letter-spacing: -.04em }
+.brand { font-size: 22px; font-weight: 780; margin-right: auto; letter-spacing: -.04em; user-select: none; }
 .brand-mark { display: flex; position: relative; flex: none }
 .mark { width: 32px; height: 36px }
 .brand-mark .hat {

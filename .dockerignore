@@ -4,6 +4,8 @@
 !*.py
 !config.toml
 !qr.html
+!video-qr.html
+!vendor/qr-code.js
 !bots/**/*.py
 !bots/arena/models/champion.json
 !frontend/public/*.css

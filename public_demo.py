@@ -92,10 +92,10 @@ def app(env, start_response):
             data = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
         headers = [("Content-Type", mime), ("Content-Length", str(len(data))),
                    ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
-                   ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer")]
+                   ("X-Frame-Options", "SAMEORIGIN" if path == "/" else "DENY"), ("Referrer-Policy", "no-referrer")]
         if zipped:
             headers.extend([("Content-Encoding","gzip"), ("Vary","Accept-Encoding")])
-        if path in files and path not in ("/", "/qr"):
+        if path in files and path not in ("/", "/qr", "/video"):
             headers[2] = ("Cache-Control", "public, max-age=600")
         start_response(code, headers)
         return [] if env["REQUEST_METHOD"] == "HEAD" else [data]

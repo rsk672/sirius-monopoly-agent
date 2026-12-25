@@ -2,7 +2,8 @@ FROM python:3.14-slim
 WORKDIR /app
 COPY requirements*.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-demo.txt
-COPY *.py config.toml qr.html ./
+COPY *.py config.toml qr.html video-qr.html ./
+COPY vendor/qr-code.js ./vendor/
 COPY bots/ ./bots/
 COPY frontend/public/ ./frontend/public/
 COPY web/ ./web/

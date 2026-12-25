@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Монополия · QR для защиты</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;background:#163930;color:#fffaf0;margin:0}
+main{width:min(980px,94%);margin:0 auto;min-height:100svh;display:grid;align-items:center;gap:6%;grid-template-columns:1.55fr 1fr;padding:36px 0}
+h1{font-size:clamp(34px,4vw,48px);line-height:1.12;letter-spacing:-.04em;margin:12px 0 24px}
+h2{font-size:clamp(21px,2.1vw,32px);line-height:1.16;letter-spacing:-.02em;margin:0 0 1.2em}
+p{font-size:16px;line-height:1.5;color:#cee1d8;margin:14px 0}label{display:block;font-weight:600;margin:26px 0 9px}
+input{width:100%;padding:14px;border:1px solid #799a88;color:#fff;border-radius:8px;font:inherit;background:#20483d}
+button,a{font:inherit;font-weight:650;color:#ffdd85;cursor:pointer}button{border:none;background:none;padding:0}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #ffdc7f;outline-offset:3px}
+.go{background:#ffdb80;color:#142e23;border-radius:9px;padding:14px 20px;display:inline-block;margin-top:12px}
+#links{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:15px 0 25px}
+#err{color:#ffcbab}.sample,aside{text-align:center}.sample{padding:10px 0}
+aside{min-width:0;padding:2vw 1.35vw 4vw;background:#15352e;box-shadow:inset 1px 0 #ffffff20;display:flex;flex-direction:column;justify-content:center;align-items:center}
+svg{display:block;width:100%;height:auto}.qr{width:100%;max-width:52vh}
+#stage{display:grid;grid-template-columns:minmax(0,1fr) clamp(210px,20vw,390px);height:100dvh}
+iframe{width:100%;height:100%;border:0}.caption{font-size:clamp(14px,1.15vw,20px);color:#e1eee9;max-width:100%;overflow-wrap:anywhere;margin-top:1.3em}
+#exit{position:fixed;right:12px;bottom:12px;opacity:0;background:#fff2cb;padding:9px 16px;border-radius:8px;color:#153832}
+#exit:hover,#exit:focus-visible{opacity:1}small{display:block;margin:10px 0;color:#bcd3c8;font-size:14px;line-height:1.45}
+[hidden]{display:none!important}@media(max-width:770px){main{grid-template-columns:1fr;gap:8px}.sample{width:min(80vw,340px);margin:auto}#film,#help{display:none}}
+</style></head>
+<body>
+<main id="settings"><section><h1>QR-код для защиты</h1>
+<p>Вставьте публичный адрес игры из Timeweb. Код откроет игру на телефоне. Проверьте его без VPN до записи.</p>
+<form id="make">
+<label for="url">Адрес игры</label>
+<input id="url" autocomplete="off" placeholder="https://…" required spellcheck="false">
+<button class="go" type="submit">Создать QR-код</button>
+</form>
+<p id="err" role="alert"></p>
+<div id="ready" hidden>
+<div id="links"><button id="png">Скачать PNG</button><button id="svg">Скачать SVG</button><a id="open" target="_blank" rel="noreferrer">Проверить игру ↗</a></div>
+<button class="go" id="film">Показать игру с QR-кодом</button>
+<small id="help">Слева откроется игра, справа будет QR для зрителей. Начните запись экрана в macOS клавишами ⇧⌘5. Чтобы вернуться, нажмите Esc или наведите курсор в правый нижний угол.</small>
+</div></section>
+<section class="sample" hidden id="preview"><div class="qr"></div><p class="caption"></p></section>
+</main>
+<div id="stage" hidden><iframe title="Игра" allow="fullscreen" id="game"></iframe>
+<aside><h2>Сыграйте<br>с ботами</h2><div class="qr"></div><div class="caption"></div></aside>
+<button id="exit">Вернуться</button></div>
+<script src="vendor/qr-code.js"></script>
+<script>
+const el=id=>document.getElementById(id);
+const localFile=location.protocol==='file:';
+const gameURL=localFile?'http://127.0.0.1:18746/':location.origin+'/';
+const hosted=location.protocol==='https:' && !['127.0.0.1','localhost','[::1]'].includes(location.hostname);
+let markup='',size=0;
+function makeQR(text) {
+  const qr=new QRCode(0,0);
+  qr.addData(text); qr.make();
+  const n=qr.getModuleCount(); size=n+8;
+  let d='';
+  for(let y=0;y<n;y++) for(let x=0;x<n;x++) if(qr.isDark(y,x)) d+='M'+(x+4)+' '+(y+4)+'h1v1h-1z';
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="'+(size*40)+'" height="'+(size*40)+'" viewBox="0 0 '+size+' '+size+'" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path fill="black" d="'+d+'"/></svg>';
+}
+el('url').oninput=()=>{el('err').textContent='';el('ready').hidden=el('preview').hidden=true};
+function showQR(u) {
+  const address=u.origin+'/';
+  markup=makeQR(address);
+  el('open').href=address;
+  el('url').value=address;
+  document.querySelectorAll('.caption').forEach(t=>t.textContent=u.hostname);
+  document.querySelectorAll('.qr').forEach(t=>t.innerHTML=markup);
+  el('err').textContent='';
+  el('preview').hidden=el('ready').hidden=false;
+}
+el('make').onsubmit=e=>{
+  e.preventDefault();
+  try{
+    const raw=el('url').value.trim(),u=new URL(raw.includes('://')?raw:'https://'+raw);
+    if(u.protocol!=='https:'||u.username||u.password||!u.hostname.includes('.')||u.port||u.hostname.length>165||!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(u.hostname)|| /^(127\.|0\.|192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.|(my\.|www\.)?timeweb\.cloud$|github\.com$|openrouter\.ai$)/.test(u.hostname)) throw Error('url');
+    if(!['/','/video','/qr','/qr.png','/health'].includes(u.pathname)||u.search||u.hash)throw Error('url');
+    showQR(u);
+  }catch{el('err').textContent='Нужна прямая HTTPS-ссылка на главную страницу игры из раздела «Домены» приложения.'}
+};
+function download(blob,ext) {
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='sirius-game.'+ext;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+el('svg').onclick=()=>download(new Blob([markup],{type:'image/svg+xml'}),'svg');
+el('png').onclick=()=>{
+  const img=new Image();
+  img.onload=()=>{
+    const c=document.createElement('canvas'); c.width=c.height=size*40;c.getContext('2d').drawImage(img,0,0);
+    c.toBlob(b=>download(b,'png'));
+  };
+  img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(markup);
+};
+function showGame() {
+  if (!el('game').hasAttribute('src')) el('game').src=gameURL;
+  el('settings').hidden=true;
+  el('stage').hidden=false;
+}
+el('film').onclick=()=>{
+  showGame();
+  document.documentElement.requestFullscreen?.().catch(()=>{});
+};
+function back(){
+  el('stage').hidden=true;
+  el('settings').hidden=false;
+  if(document.fullscreenElement)document.exitFullscreen();
+}
+el('exit').onclick=back;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')back()});
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)back()});
+
+// On the public site the audience always goes to the game, never to the recording page.
+if (hosted) {
+  showQR(new URL(location.href));
+  showGame();
+}
+</script></body></html>

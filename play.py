@@ -29,6 +29,8 @@ BUILD_HINT = (
     "cd frontend\npnpm install --frozen-lockfile\npnpm build\n\nЗатем обновите страницу."
 )
 FILES = {
+    "/video": (ROOT / "video-qr.html", "text/html; charset=utf-8"),
+    "/vendor/qr-code.js": (ROOT / "vendor/qr-code.js", "text/javascript; charset=utf-8"),
     "/": (WEB / "index.html", "text/html; charset=utf-8"),
     "/arena.js": (WEB / "arena.js", "text/javascript"),
     "/arena.css": (WEB / "arena.css", "text/css"),
@@ -279,10 +281,17 @@ def handle_api(path, body):
 
 def handle_web_api(path, body):
     """С сайта разрешены только партии с человеком. Турниры запускаются локально."""
-    if path not in ("/api/new", "/api/action", "/api/advance"):
-        raise ValueError("Неизвестный запрос.")
     if not isinstance(body, dict):
         raise ValueError("Неверный формат запроса.")
+    if path == "/api/resume":
+        with sessions_lock:
+            session = sessions.get(body["game_id"])
+        if session is None:
+            raise ValueError("Партия завершена. Начните новую игру.")
+        with session.lock:
+            return web_snapshot(table(session))
+    if path not in ("/api/new", "/api/action", "/api/advance"):
+        raise ValueError("Неизвестный запрос.")
     if path == "/api/new":
         if body.keys() - {"bots", "llm_options", "player_names"}:
             raise ValueError("Проверьте настройки партии.")

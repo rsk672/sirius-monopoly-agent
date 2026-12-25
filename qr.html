@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QR-код игры</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;font:18px system-ui;background:#173a32;color:#fffaf0}
+main{text-align:center;width:min(95vw,960px);padding:16px}h1{font-size:clamp(24px,5vh,56px);letter-spacing:-.03em;margin:0 0 3vh}
+img{display:block;width:min(80vw,57vh);margin:auto;image-rendering:pixelated}p{margin:1em auto;overflow-wrap:anywhere;font-weight:600}a{color:#ffdc84}footer{font-size:16px;display:flex;justify-content:center;flex-wrap:wrap;gap:12px 25px}
+</style></head>
+<body><main><h1>Сыграйте против наших ботов</h1>
+<img src="/qr.png" alt="QR-код игровой страницы">
+<p id="url"></p><footer><a href="/qr.png" download="sirius-game.png">Скачать PNG для слайда</a><a href="/">Открыть игру</a></footer>
+</main><script>
+document.getElementById('url').textContent = ['localhost','127.0.0.1'].includes(location.hostname)
+ ? 'Локальная проверка. Для зрителей откройте /qr на опубликованном сайте.'
+ : location.host;
+</script></body></html>

@@ -5,7 +5,7 @@ from secrets import randbits
 from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import strftime
 from uuid import uuid4
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -83,6 +83,9 @@ class GameSession:
 sessions = OrderedDict()
 sessions_lock = Lock()
 MAX_SESSIONS = 100
+PUBLIC_DEMO = False
+# Reserve worker threads for ordinary moves even if the API is slow.
+model_slots = BoundedSemaphore(16)
 
 
 def table(session):
@@ -180,6 +183,8 @@ def new_session(body):
 
     def log_event(entry):
         session.analytics.collect_log(entry)
+        if PUBLIC_DEMO:
+            return
         if isinstance(entry, EndLog):
             announce_end(game, entry)
         elif entry.category == "move":
@@ -233,7 +238,22 @@ def handle_api(path, body):
                 actor.strategy = BOTS["experienced"]["bot_class"]()
                 session.replacements.add(actor.id)
             try:
-                action = bot_step(game)
+                if PUBLIC_DEMO and isinstance(getattr(actor, "strategy", None), LLMBot):
+                    # An API error or an exhausted allowance must not freeze the game.
+                    acquired = model_slots.acquire(timeout=0.25)
+                    try:
+                        if not acquired:
+                            raise ValueError("Все места ИИ заняты.")
+                        action = bot_step(game)
+                    except (ValueError, TypeError, RuntimeError, KeyError, AttributeError, IndexError):
+                        actor.strategy = BOTS["experienced"]["bot_class"]()
+                        session.replacements.add(actor.id)
+                        action = bot_step(game)
+                    finally:
+                        if acquired:
+                            model_slots.release()
+                else:
+                    action = bot_step(game)
             except ValueError:
                 session.agent_failed = isinstance(getattr(actor, "strategy", None), LLMBot)
                 raise
@@ -269,7 +289,10 @@ def handle_web_api(path, body):
         bots = body.get("bots")
         if isinstance(bots, list) and "llm" in bots and not llm_available():
             raise ValueError("ИИ-агент сейчас недоступен. Выберите другого соперника.")
-    state = handle_api(path, body)
+    return web_snapshot(handle_api(path, body))
+
+
+def web_snapshot(state):
     state.pop("seed", None)
     state["events"] = [e for e in state["events"] if e["kind"] != "reserve"]
     return state

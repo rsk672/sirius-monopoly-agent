@@ -13,7 +13,7 @@ const descriptions: Record<string, string> = {
   random: 'Выбирает случайное действие из доступных.',
   hunter: 'Скупает улицы, которых не хватает самому слабому сопернику.',
   arena: 'Оценивает ходы с помощью модели, обученной на партиях ботов.',
-  llm: 'Следует вашей инструкции. На обдумывание ходов нужно время.',
+  llm: 'Следует вашей инструкции. Если модель недоступна или лимит исчерпан, её заменит опытный бот.',
 };
 
 type Props = {
@@ -52,7 +52,7 @@ export default function Setup({ catalog, busy, onStart }: Props) {
         <h2>Новая партия</h2>
         <div className="opponents" role="group" aria-label="Число соперников">
           {[1, 2, 3].map(n => <button key={n} type="button" aria-pressed={count === n}
-            onClick={() => setCount(n)}>{n} {n === 1 ? 'бот' : 'бота'}</button>)}
+            onClick={() => { setCount(n); setBots(bots.map((bot, i) => i >= n && bot === 'llm' ? 'experienced' : bot)); }}>{n} {n === 1 ? 'бот' : 'бота'}</button>)}
         </div>
       </div>
       <div className="seat">
@@ -70,7 +70,8 @@ export default function Setup({ catalog, busy, onStart }: Props) {
             const value = event.target.value;
             setBots(bots.map((bot, j) => i === j ? value : bot));
           }}>
-            {Object.entries(catalog.bots).map(([id,name]) => <option key={id} value={id}>
+            {Object.entries(catalog.bots).map(([id,name]) => <option key={id} value={id}
+              disabled={id === 'llm' && code !== 'llm' && selected.includes('llm')}>
               {name}{id === 'llm' && !catalog.llm_available ? ' · недоступен' : ''}
             </option>)}
           </select>
@@ -82,7 +83,8 @@ export default function Setup({ catalog, busy, onStart }: Props) {
                 placeholder={catalog.bots[code] + suffix} autoComplete="off" />
             </details>
           </div>
-          {code === 'llm' && <AgentSettings index={i} />}
+          {code === 'llm' && <><AgentSettings index={i} />
+            <p>Промпт и данные партии передаются через OpenRouter. Не указывайте личные данные.</p></>}
         </div>;
       })}
       <div className="launch">

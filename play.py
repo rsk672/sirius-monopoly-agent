@@ -1,6 +1,7 @@
 """Локальный сервер игры. Первый запуск и сборка интерфейса описаны в README.md."""
 import argparse
 import json
+from secrets import randbits
 from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
@@ -11,6 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from analytics import GameAnalytics
+from bots.llm import agent
 from bots.bots import BOTS, BotConfig, bot_step, prepare_bots
 from bots.llm.llm_bot import LLMBot
 from game_stats import announce_end, llm_stats
@@ -40,8 +43,11 @@ FILES = {
     "/crackle01.wav": (PUBLIC / "crackle01.wav", "audio/wav"),
     "/dice.svg": (PUBLIC / "dice.svg", "image/svg+xml"),
     "/dice.png": (PUBLIC / "dice.png", "image/png"),
-    "/hat.png": (PUBLIC / "hat.png", "image/png"),
 }
+
+
+def llm_available():
+    return bool(agent.settings()["OPENROUTER_API_KEY"].strip())
 
 
 def catalog():
@@ -50,6 +56,7 @@ def catalog():
         "board": [dict(asdict(tile), interest=tile.interest) for tile in BOARD],
         "AREAS": AREAS, "board_size": BOARD_SIZE, "cap": ROUND_LIMIT, "initial": START_CASH,
         "trade_limit": TRADE_LIMIT,
+        "llm_available": llm_available(),
         "bots": {code: bot["name"] for code, bot in BOTS.items()},
         "cards": {"chance": CHANCE_CARDS, "chest": CHEST_CARDS},
     }
@@ -62,6 +69,14 @@ class GameSession:
     version: int = 0
     lock: Lock = field(default_factory=Lock)
     llm_diagnostic: dict | None = None
+    last_action: str | None = None
+    agent_failed: bool = False
+    replacements: set[int] = field(default_factory=set)
+    analytics: GameAnalytics = field(init=False)
+
+    def __post_init__(self):
+        self.analytics = GameAnalytics(len(self.game.players))
+        self.analytics.start(self.game)
 
 
 # Локальный сервер хранит последние 100 партий. Турниры в этот список не попадают.
@@ -81,11 +96,21 @@ def table(session):
     state = {key: deepcopy(getattr(game, key)) for key in public_fields}
     state["game_id"] = session.id
     state["version"] = session.version
+    state["last_action"] = session.last_action
+    if game.phase == "end" or game.players[0].out:
+        counters = ("turns_played", "buys", "auctions_won", "trade_successes",
+                    "build_actions", "rent_received", "rent_paid")
+        state["stats"] = [
+            {key: getattr(row, key) for key in counters}
+            for row in session.analytics.players
+        ]
     state["players"] = [
         {key.name: deepcopy(getattr(player, key.name)) for key in fields(Player)}
         for player in game.players
     ]
     for player in game.players:
+        if player.id in session.replacements:
+            state["players"][player.id]["replacement"] = BOTS["experienced"]["name"]
         stats = llm_stats(game, player)
         if stats is not None:
             state["players"][player.id]["llm"] = stats
@@ -114,17 +139,18 @@ def new_session(body):
     if not isinstance(codes, list) or not 1 <= len(codes) <= 3:
         raise ValueError("Выберите от одного до трёх соперников.")
 
+    seed = body["seed"] if "seed" in body else randbits(32)
     options = body.get("llm_options", [None] * len(codes))
     if not isinstance(options, list) or len(options) != len(codes):
         raise ValueError("Проверьте число настроек ИИ для выбранных соперников.")
-    names = body.get("player_names") or []
-    if (not isinstance(names, list) or len(names) > 4
+    names = body.get("player_names", [])
+    if (not isinstance(names, list) or len(names) > len(codes) + 1
             or any(n is not None and not isinstance(n, str) for n in names)):
         raise ValueError("Проверьте имена игроков.")
 
     def player_name(seat):
         raw = names[seat] if seat < len(names) else None
-        name = raw.strip() if isinstance(raw, str) else ""
+        name = " ".join(raw.split()) if raw else ""
         if len(name) > 24:
             raise ValueError("Имя игрока не должно превышать 24 символа.")
         return name
@@ -138,6 +164,8 @@ def new_session(body):
         name = custom_name or BOTS[code]["name"]
         if not custom_name and codes.count(code) > 1:
             name += f" {codes[:seat].count(code)}"
+        if any(p.name.casefold() == name.casefold() for p in players):
+            raise ValueError("Укажите разные имена игроков.")
         params = body.get("bot_params", {})
         agent_options = options[seat - 1]
         if code == "llm" and agent_options is not None:
@@ -146,10 +174,12 @@ def new_session(body):
                 raise ValueError("Проверьте параметры ИИ.")
             params = {**params, **agent_options}
         bot = BotConfig(name, code, params)
-        players.append(bot.create(seat, body["seed"]))
-    game = Game(players, seed=body["seed"])
+        players.append(bot.create(seat, seed))
+    game = Game(players, seed=seed)
+    session = GameSession(game)
 
     def log_event(entry):
+        session.analytics.collect_log(entry)
         if isinstance(entry, EndLog):
             announce_end(game, entry)
         elif entry.category == "move":
@@ -158,7 +188,7 @@ def new_session(body):
 
     game.logger = log_event
     prepare_bots(game)
-    return GameSession(game)
+    return session
 
 
 def handle_api(path, body):
@@ -194,9 +224,20 @@ def handle_api(path, body):
 
         game = session.game
         diagnostic = None
+        snapshot = session.analytics.before_action(game)
         if path == "/api/advance":
             actor = game.actor
-            action = bot_step(game)
+            if body.get("replace_agent") is True:
+                if not session.agent_failed or not isinstance(getattr(actor, "strategy", None), LLMBot):
+                    raise ValueError("Заменить можно только агента, который не смог сделать ход.")
+                actor.strategy = BOTS["experienced"]["bot_class"]()
+                session.replacements.add(actor.id)
+            try:
+                action = bot_step(game)
+            except ValueError:
+                session.agent_failed = isinstance(getattr(actor, "strategy", None), LLMBot)
+                raise
+            session.agent_failed = False
             strategy = actor.strategy
             if isinstance(strategy, LLMBot) and strategy.last_diagnostic:
                 # В журнале остаются потолок, план, варианты цен и результаты расчётов.
@@ -205,11 +246,33 @@ def handle_api(path, body):
                 diagnostic = {k: strategy.last_diagnostic[k] for k in public
                               if k in strategy.last_diagnostic}
                 diagnostic["action"] = action["type"]
-        elif game.actor.kind != "human" or not game.apply(body["action"]):
-            raise ValueError("Недопустимый ход.")
+        else:
+            action = body["action"]
+            if game.actor.kind != "human" or not game.apply(action):
+                raise ValueError("Недопустимый ход.")
+        session.analytics.after_action(game, snapshot, action)
+        session.last_action = action["type"]
         session.llm_diagnostic = diagnostic
         session.version += 1
         return table(session)
+
+
+def handle_web_api(path, body):
+    """С сайта разрешены только партии с человеком. Турниры запускаются локально."""
+    if path not in ("/api/new", "/api/action", "/api/advance"):
+        raise ValueError("Неизвестный запрос.")
+    if not isinstance(body, dict):
+        raise ValueError("Неверный формат запроса.")
+    if path == "/api/new":
+        if body.keys() - {"bots", "llm_options", "player_names"}:
+            raise ValueError("Проверьте настройки партии.")
+        bots = body.get("bots")
+        if isinstance(bots, list) and "llm" in bots and not llm_available():
+            raise ValueError("ИИ-агент сейчас недоступен. Выберите другого соперника.")
+    state = handle_api(path, body)
+    state.pop("seed", None)
+    state["events"] = [e for e in state["events"] if e["kind"] != "reserve"]
+    return state
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -247,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 1024 * 1024:
                 raise ValueError("Неверный размер запроса.")
             body = json.loads(self.rfile.read(size))
-            result = handle_api(urlsplit(self.path).path, body)
+            result = handle_web_api(urlsplit(self.path).path, body)
         except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
             self.send_json(400, {"error": str(error)})
             return

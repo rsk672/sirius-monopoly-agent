@@ -74,9 +74,8 @@ export default function Table(props:TableProps) {
           className={'seatline tone-'+p.id+(p.id===actor && game.phase!=='end'?' current':'')}>
           <Token id={p.id}/>
           <span><b>{p.name}</b>
+            {p.replacement && <small>Теперь играет {p.replacement}</small>}
             <small>{p.llm?.result ?? (p.out?'Выбыл':(p.jail?'В тюрьме':catalog.board[p.pos].name)+' · '+game.owners.filter(id=>id===p.id).length+' влад.')}</small>
-            {p.llm && <><small className="llm-count">Запросов ИИ {p.llm.requests} · с ошибкой {p.llm.errors}</small>
-              <small>LLM {p.llm.model_decisions} · Python {p.llm.local_decisions} · инструментов {p.llm.tool_calls} · лимит {p.llm.budget_exhaustions}</small></>}
           </span>
           <strong>{money(p.cash)}</strong>
         </button>)}
@@ -84,7 +83,7 @@ export default function Table(props:TableProps) {
           <button className="light icon-button" disabled={busy} onClick={()=>onModal({kind:'assets'})}>
             <span>Имущество</span>{actor===0 && actions.includes('build') && <Icon name="add" />}
           </button>
-          <button className="light icon-button" disabled={busy || (myTurn && remaining===0)}
+          <button className="light icon-button" disabled={busy || actor !== 0 || !(actions.includes('offer') || actions.includes('sell'))}
             title={myTurn?'Осталось предложений на этот ход — '+remaining:'Предложить сделку можно перед своим броском'}
             onClick={()=>onModal({kind:'trade',action:actions.includes('offer')?'offer':'sell'})}>
             <Icon name="swap_horiz" />
@@ -99,9 +98,9 @@ export default function Table(props:TableProps) {
         <span className="icon-label"><Icon name="hotel" /><span>Отелей {stock.hotels}</span></span>
       </section>
       <section className="panel feed">
-        <div className="row"><h3>История ходов</h3><small>Seed {game.seed}</small></div>
+        <div className="row"><h3>История ходов</h3></div>
         {!game.events.length && <p>Здесь появятся первые ходы.</p>}
-        <ul>{game.events.map((e,i)=><li className={'tone-'+e.id} key={i}><b>{e.round}</b> {e.text}</li>)}</ul>
+        <ul>{game.events.map(e=><li className={'tone-'+e.id} key={e.seq}><b>{e.round}</b> {e.text}</li>)}</ul>
       </section>
     </aside>
   </div>;

@@ -64,12 +64,6 @@ function tintedSheet(image: HTMLImageElement, color: string) {
   return canvas;
 }
 
-function eatsKey(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  return !!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
-}
-
 function playSound(base: HTMLAudioElement | null, volume: number, rate = 1) {
   if (!base || base.error || base.readyState < 2) return;
   const node = new Audio(base.src);
@@ -78,30 +72,8 @@ function playSound(base: HTMLAudioElement | null, volume: number, rate = 1) {
   void node.play().catch(() => {});
 }
 
-export default function Fireworks({ burst = 0, sound = false }: { burst?: number; sound?: boolean }) {
+export default function Fireworks({ sound }: { sound: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const burstRef = useRef(burst);
-  const soundRef = useRef(sound);
-  const keyRef = useRef(0);
-
-  useEffect(() => {
-    burstRef.current = burst;
-  }, [burst]);
-
-  useEffect(() => {
-    soundRef.current = sound;
-  }, [sound]);
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.code !== 'KeyF' && event.key.toLowerCase() !== 'f') return;
-      if (eatsKey(event.target)) return;
-      keyRef.current += 1;
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   useEffect(() => {
     const canvas = ref.current;
@@ -109,8 +81,7 @@ export default function Fireworks({ burst = 0, sound = false }: { burst?: number
     if (!canvas || !ctx) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    const burstSound = new Audio('/crackle01.wav');
-    burstSound.preload = 'auto';
+    const burstSound = sound ? new Audio('/crackle01.wav') : null;
 
     const image = new Image();
     image.decoding = 'async';
@@ -132,8 +103,6 @@ export default function Fireworks({ burst = 0, sound = false }: { burst?: number
     let height = 0;
     let sparks: Spark[] = [];
     let pending: PendingBurst[] = [];
-    let seenBurst = burstRef.current;
-    let seenKey = keyRef.current;
     let frame = 0;
     let last = 0;
 
@@ -186,22 +155,12 @@ export default function Fireworks({ burst = 0, sound = false }: { burst?: number
     function tick(time: number) {
       const dt = last ? Math.min(.05, (time - last) / 1000) : 0;
       last = time;
-      if (burstRef.current > seenBurst) {
-        const count = Math.min(3, burstRef.current - seenBurst);
-        seenBurst = burstRef.current;
-        for (let i = 0; i < count; i++) enqueueTradeFireworks();
-      }
-      if (keyRef.current > seenKey) {
-        const count = Math.min(3, keyRef.current - seenKey);
-        seenKey = keyRef.current;
-        for (let i = 0; i < count; i++) enqueueTradeFireworks();
-      }
       for (let i = pending.length - 1; i >= 0; i--) {
         const burst = pending[i];
         burst.delay -= dt;
         if (burst.delay > 0) continue;
         pending.splice(i, 1);
-        if (spawnBurst(burst) && soundRef.current) playSound(burstSound, .55, .9 + Math.random() * .2);
+        if (spawnBurst(burst) && burstSound) playSound(burstSound, .55, .9 + Math.random() * .2);
       }
       ctx!.clearRect(0, 0, width, height);
       const drag = Math.exp(-1.25 * dt);
@@ -245,10 +204,11 @@ export default function Fireworks({ burst = 0, sound = false }: { burst?: number
         }
       }
       ctx!.globalAlpha = 1;
-      frame = requestAnimationFrame(tick);
+      if (pending.length || sparks.length) frame = requestAnimationFrame(tick);
     }
 
     resize();
+    enqueueTradeFireworks();
     window.addEventListener('resize', resize, { passive: true });
     frame = requestAnimationFrame(tick);
     return () => {
@@ -256,7 +216,7 @@ export default function Fireworks({ burst = 0, sound = false }: { burst?: number
       window.removeEventListener('resize', resize);
       image.onload = null;
     };
-  }, []);
+  }, [sound]);
 
   return <canvas ref={ref} className="fireworks" aria-hidden="true" />;
 }

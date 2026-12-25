@@ -1,0 +1,56 @@
+.winter-scene, .frost, .railway { display: none }
+[data-theme=newyear] .hero, [data-theme=newyear] .center { background: #102d4d }
+[data-theme=newyear] .hero-art {
+  background: transparent;
+  height: 100%;
+  width: auto;
+  aspect-ratio: 640/290;
+  max-width: 62%;
+}
+[data-theme=newyear] .winter-scene { display: block; width: 100%; height: 100%; min-height: 0 }
+[data-theme=newyear] .sky { display: none }
+[data-theme=newyear] .frost { display: block; width: clamp(36px, 6vw, 62px); flex-shrink: 0 }
+[data-theme=newyear] .rulebook h2 { margin-right: auto }
+[data-theme=newyear] .railway { display: block; overflow: hidden; border-bottom: 3px solid #a9c1d5 }
+.railway svg { display: block; width: 55%; animation: train 3s ease-in-out both }
+.flakes { animation: falling 7s linear infinite }
+.rider { animation: ride 13s -7s linear infinite }
+.snowball { animation: roll 2.2s linear infinite }
+.snowman { animation: balance 1.4s ease-in-out infinite alternate }
+.snow { overflow: hidden }
+.snow span {
+  position: absolute;
+  top: -25px;
+  width: 18px;
+  height: 18px;
+  background: url(/snowflakes.png) 0 0 / 108px 54px;
+  filter: drop-shadow(0 1px 2px #548abe);
+  animation-name: purchase;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+@keyframes train {
+  from { transform: translateX(-105%) }
+  45%, 60% { transform: translateX(40%) }
+  to { transform: translateX(190%) }
+}
+@keyframes purchase {
+  from { transform: translate(-20px, 0) }
+  to { transform: translate(35px, 105vh) rotate(350deg) }
+}
+@keyframes falling {
+  from { opacity: 0; transform: translateY(-18px) }
+  30%, 75% { opacity: 1 }
+  to { opacity: 0; transform: translateY(36px) }
+}
+@keyframes ride {
+  from { transform: translate(-35px, 249px) }
+  to { transform: translate(675px, 249px) }
+}
+@keyframes roll { to { transform: rotate(360deg) } }
+@keyframes balance { from { transform: rotate(-7deg) } to { transform: rotate(5deg) } }
+@media (prefers-reduced-motion: reduce) {
+  .railway svg, .rider, .snowball, .snowman, .flakes { animation: none }
+  .snow { display: none }
+  .rider { transform: translate(320px, 249px) }
+}

@@ -19,6 +19,7 @@ export type Catalog = {
   cap: number;
   initial: number;
   trade_limit: number;
+  llm_available: boolean;
   bots: Record<string, string>;
 };
 
@@ -42,6 +43,7 @@ export type Player = {
   tokens: string[];
   last_roll?: number[];
   llm?: LLMStats;
+  replacement?: string;
   out: boolean;
 };
 
@@ -60,7 +62,16 @@ type SessionRef = { game_id: string; version: number };
 
 export type Game = SessionRef & {
   players: Player[];
-  seed: number;
+  last_action: Action['type'] | null;
+  stats?: {
+    turns_played: number;
+    buys: number;
+    auctions_won: number;
+    trade_successes: number;
+    build_actions: number;
+    rent_received: number;
+    rent_paid: number;
+  }[];
   owners: number[];
   mortgaged: boolean[];
   debts: {payer:number; recipient:number|null; amount:number; reason:string; move_after:boolean}[];
@@ -94,11 +105,9 @@ export type Game = SessionRef & {
 
 // Тело каждого POST-запроса. Все три возвращают новый снимок Game.
 export type Requests = {
-  new: { player_names?: (string|null)[]; seed: number; bot_params: { reserve?: number }; llm_options?: (AgentOptions | null)[] } & (
-    { bot: string; opponents: number } | { bots: string[] }
-  );
+  new: { bots: string[]; player_names: (string|null)[]; llm_options: (AgentOptions|null)[] };
   action: SessionRef & { action: Action };
-  advance: SessionRef;
+  advance: SessionRef & { replace_agent?: boolean };
 };
 
 export type MemoryMode = 'planner' | 'adaptive' | 'off';
@@ -108,47 +117,10 @@ export type AgentOptions = {
   style?: string;
 };
 
-export type BotConfig = AgentOptions & {
-  reserve?: number;
-  use_tools?: boolean;
-  reconsider_auctions?: boolean;
-  max_requests?: number;
-  max_calls_per_decision?: number;
-};
-
-export type TournamentRequest = {
-  bots: { name: string; class: string; config: BotConfig }[];
-  round_count: number;
-  seed_start: number;
-};
-
-export type Standing = {
-  name: string;
-  games: number;
-  wins: number;
-  draws: number;
-  bankruptcies: number;
-  win_rate: number;
-  avg_place: number;
-  buy_rate: number | null;
-  auction_success_rate: number | null;
-  trade_success_rate: number | null;
-  builds_per_turn: number | null;
-  net_rent_per_turn: number | null;
-  avg_price_ratio: number | null;
-  llm_requests?: number;
-  llm_errors?: number;
-  llm_model_decisions?: number;
-  llm_local_decisions?: number;
-  llm_tool_calls?: number;
-  llm_budget_exhaustions?: number;
-  llm_games?: (LLMStats & { game_id: number; seed: number; rounds: number; place: number })[];
-};
-
 export type TradeAction = 'sell' | 'build' | 'offer' | 'counter';
 
 export type Modal =
-  | { kind: 'rules' | 'settings' }
+  | { kind: 'rules' | 'settings' | 'restart' }
   | { kind: 'assets'; owner?: number }
   | { kind: 'error'; text: string }
   | { kind: 'tile'; index: number }

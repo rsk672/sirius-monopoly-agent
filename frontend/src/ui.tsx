@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { FatherFrost } from './Winter';
 import { strategies } from './strategies';
 import type { AgentOptions, MemoryMode, Modal } from './types';
 
 const formatter = new Intl.NumberFormat('ru-RU');
 export const money = (n: number) => formatter.format(n) + '\u00a0$';
-
-export function usesManualReserve(code: string) {
-  return !['llm', 'smart', 'math', 'random', 'arena'].includes(code);
-}
 
 export const memoryNames = {
   planner: 'Долгосрочная цель и история сделок',
@@ -42,14 +39,13 @@ export function AgentSettings({ index }: { index: number }) {
         <option value="custom">Свой текст</option>
       </select>
     </label>
-    <label>Инструкция · {text.length}/400
+    <label>Промпт агента · {text.length}/400
       <textarea name={'style' + index} rows={text ? 5 : 2} maxLength={400} value={text}
         onChange={event => {
           setDraft(event.target.value);
           setPreset('custom');
         }}
-        placeholder={preset === 'server' ? 'Используется LLM_STYLE сервера, если задан' :
-          'Например, собирай станции и вкладывай ренту в дома'} />
+        placeholder="Например, собирай вокзалы и вкладывай ренту в дома" />
     </label>
   </div>;
 }
@@ -105,6 +101,7 @@ export function Dialog({ onClose, children, kind }: {
       }}
     >
       {title && <header className="dialog-heading">
+        {kind === 'rules' && <FatherFrost />}
         <h2>{title}</h2>
         <button type="button" className="light icon-button" onClick={onClose} aria-label={kind === 'rules' ? 'Закрыть правила' : 'Закрыть настройки'}>
           <span className="close-label">Закрыть</span><Icon name="close" />
@@ -115,7 +112,7 @@ export function Dialog({ onClose, children, kind }: {
         event.preventDefault();
         onClose();
       }}>
-        <button className="primary">Закрыть</button>
+        <button className="primary">{kind === 'restart' ? 'Продолжить игру' : 'Закрыть'}</button>
       </form>}
     </dialog>
   );

@@ -49,10 +49,9 @@ class GameAnalytics:
         self.players[game.active].turns_played += 1
 
     def before_action(self, game):
-        """Снимок состояния до хода и подсчёт доступных возможностей."""
-        if game.phase == "buy" and "buy" in game.actions():
-            self.players[game.actor.id].buy_opportunities += 1
+        """Снимок до хода. Отклонённые действия не меняют счётчики."""
         return {
+            "can_buy": game.phase == "buy" and "buy" in game.actions(),
             "phase": game.phase,
             "actor": game.actor.id,
             "trade": dict(game.trade) if game.trade else None,
@@ -65,6 +64,8 @@ class GameAnalytics:
         actor_id = snapshot["actor"]
         stats = self.players[actor_id]
 
+        if snapshot["can_buy"]:
+            stats.buy_opportunities += 1
         if kind == "buy":
             stats.buys += 1
         elif kind == "build":

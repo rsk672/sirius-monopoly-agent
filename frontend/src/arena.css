@@ -1,10 +1,3 @@
-.agent-settings{display:grid;grid-template-columns:minmax(0,1fr);grid-column:1/-1;gap:12px;margin-top:12px;min-width:0}
-.agent-settings select{min-width:0;max-width:100%}
-.agent-settings textarea{display:block;width:100%;margin-top:7px;padding:10px;background:#292f48;border:1px solid #424967;border-radius:10px;color:inherit;font:inherit;line-height:1.45;resize:vertical}
-.agent-settings textarea::placeholder{color:#b4bad3;font-weight:400}
-.agent-settings textarea{field-sizing:content;min-height:4.5em;max-height:17em}
-[data-theme=light] .agent-settings textarea{background:#f8f8ff;border-color:#cdd2e5}
-[data-theme=light] .agent-settings textarea::placeholder{color:#505973}
 .material-symbols-rounded {
   display: inline-flex;
   align-items: center;
@@ -58,7 +51,9 @@
 
 .table-layout {
   display: grid;
-  grid-template-columns: minmax(0, 2.1fr) minmax(330px, 1fr);
+  grid-template-columns: minmax(0, min(69%, max(580px, 100dvh - 94px))) minmax(320px, 1fr);
+  max-width: max(995px, 100dvh + 360px);
+  margin: auto;
   gap: clamp(14px, 1.6vw, 28px);
   align-items: start
 }
@@ -90,7 +85,7 @@
   background: #f6f2e7;
   border-radius: 3px;
   padding: .3cqw;
-  font-size: 1.24cqw;
+  font-size: max(9px, 1.37cqw);
   line-height: 1.06;
   overflow-wrap: anywhere;
   letter-spacing: -.02em
@@ -124,7 +119,8 @@
 }
 
 .tile small {
-  font-size: 1.23cqw;
+  color: inherit;
+  font-size: max(9px, 1.35cqw);
   font-weight: 600
 }
 
@@ -224,6 +220,9 @@
   bottom: .25cqw;
   right: .25cqw;
   font-size: 1.65cqw;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   pointer-events: none
 }
 
@@ -260,7 +259,7 @@
   grid-area: 2/2/11/11;
   background: #191f39;
   display: grid;
-  grid-template-rows: 51% 49%;
+  grid-template-rows: 47% 53%;
   border: 3px solid #222747;
   overflow: hidden
 }
@@ -283,53 +282,6 @@
   display: none
 }
 
-[data-theme=newyear] .sky {
-  background: radial-gradient(ellipse at 50% 78%, #2f4d6b, #102238 80%)
-}
-
-[data-theme=newyear] .sky .star {
-  fill: #e8f2ff
-}
-
-[data-theme=newyear] .sky .sun-halo {
-  stroke: #cfe0ff;
-  opacity: .35
-}
-
-[data-theme=newyear] .sky .sun {
-  fill: #dfeaff
-}
-
-[data-theme=newyear] .sky .building.layer-0 {
-  fill: #41607f
-}
-
-[data-theme=newyear] .sky .building.layer-1 {
-  fill: #2b4663
-}
-
-[data-theme=newyear] .sky .building.layer-2 {
-  fill: #1a304a
-}
-
-[data-theme=newyear] .sky .tower {
-  fill: #16293f
-}
-
-[data-theme=newyear] .sky .ground {
-  fill: #e9f2fc;
-  stroke: #bcd2e8
-}
-
-[data-theme=newyear] .sky .snowcap {
-  display: inline;
-  fill: #f4f9ff
-}
-
-[data-theme=newyear] .sky .flurry {
-  display: inline
-}
-
 .logo,
 .moscow {
   position: relative
@@ -349,7 +301,8 @@
   letter-spacing: .78cqw;
   color: #bebcdd;
   font-weight: 800;
-  font-size: 1.35cqw;
+  color: inherit;
+  font-size: max(9px, 1.35cqw);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -381,8 +334,7 @@
 .controls {
   overflow: auto;
   justify-content: safe center;
-  gap: 1.35cqw;
-  font-size: 1.9cqw;
+  gap: 1.15cqw;
   padding: 1cqw
 }
 
@@ -407,12 +359,13 @@
 .controls button,
 .controls input {
   padding: 1cqw 1.6cqw;
-  font-size: 1.85cqw;
+  min-height: 40px;
+  font-size: max(14px, 1.85cqw);
   border-radius: .9cqw
 }
 
 .bids input {
-  width: 13cqw;
+  width: max(110px, 14cqw);
   margin: 0
 }
 
@@ -502,8 +455,8 @@ aside .panel:last-child {
 }
 
 .seatline.current {
-  background: #30344f;
-  border-color: #706490;
+  background: var(--paper);
+  border-color: var(--line);
   border-radius: 12px
 }
 
@@ -556,7 +509,7 @@ aside .panel:last-child {
 .feed li,
 .feed p {
   font-size: 14px;
-  color: #dedff0;
+  color: var(--muted);
   border-top: 1px solid var(--line);
   padding: 9px 0
 }
@@ -611,8 +564,12 @@ aside .panel:last-child {
     font-size: clamp(14px, 4cqw, 24px)
   }
 
-  .tile .lot-icon {
-    display: inline-flex
+  .tile .lot-icon { display: inline-flex }
+  .tile:has(.houses,.hotel) .lot-icon { display: none }
+  .tile .houses, .tile .hotel {
+    display: inline-flex;
+    font-size: max(7px, 1.9cqw);
+    padding: 1px;
   }
 
   .tile small {
@@ -638,24 +595,6 @@ aside .panel:last-child {
     height: 2.5cqw
   }
 
-  .controls,
-  .controls button,
-  .controls input {
-    font-size: clamp(10px, 2.7cqw, 14px)
-  }
-
-  .controls button,
-  .controls input {
-    padding: 1.2cqw
-  }
-
-  .decision h2 {
-    font-size: 3.6cqw
-  }
-
-  .bids input {
-    width: 16cqw
-  }
 }
 
 .jail-choice p {
@@ -676,32 +615,75 @@ aside .panel:last-child {
     line-height: 1.2
   }
 
-  .jail-choice .buttons button {
-    padding: 1cqw;
-    line-height: 1.2
-  }
+
 }
 
-.cards .seat-card {
-  min-width: 0;
+.balance { display: none }
+.board-frame { position: relative; container-type: inline-size; min-width: 0 }
+.controls {
+  position: absolute;
+  inset: 49% 14% 14%;
+  overflow-wrap: anywhere;
+  color: white;
+  font-size: max(14px, 1.95cqw);
 }
-
-.seat-card .pick {
-  max-width: 100%;
+.controls .light { color: var(--ink) }
+.controls .decision { max-width: 100% }
+.center { position: relative }
+[data-theme=newyear] .center { background: linear-gradient(#102d4d 45%, #0e293d 45%) }
+[data-theme=newyear] .board { border-color: #365876; background: #365876 }
+[data-theme=newyear] .center { border-color: #365876 }
+[data-theme=newyear] .tile strong { color: #23657a }
+[data-theme=newyear] .corner { background: #d3edf5 }
+.seatline { width: 100%; text-align: left; overflow-wrap: anywhere }
+.seatline span { min-width: 0 }
+.seatline strong { white-space: nowrap }
+.seatline:hover:not(:disabled) { background: var(--field) }
+.seatline:disabled { opacity: 1 }
+.panel + .panel { border-top: 1px solid var(--line) }
+.feed li { overflow-wrap: anywhere }
+[data-theme=light] .feed b { color: #414cb4 }
+@media (max-width: 960px) {
+  .table-layout { max-width: 705px }
 }
-
-@media (min-width: 980px) {
-  .cards:has(.seat-card:nth-child(3):last-child) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@media (max-width: 680px) {
+  .center { grid-template-rows: 100% }
+  [data-theme=newyear] .board .center { background: #102d4d }
+  .board .balance {
+    position: absolute;
+    inset: 5% 0 auto;
+    display: flex;
+    flex-direction: column;
+    text-align: center;
+    font-size: clamp(12px, 3.4cqw, 17px);
+    line-height: 1.4;
+    color: #d3ecfc;
   }
-
-  .cards:has(.seat-card:nth-child(3)) .pick {
-    font-size: clamp(16px, 1.45vw, 20px);
+  .balance strong { color: #ffda87; font-size: 7.4cqw }
+  .sky .logo, .sky .moscow { display: none }
+  .controls {
+    position: static;
+    background: var(--paper);
+    color: var(--ink);
+    border-radius: 12px;
+    margin-top: 10px;
+    padding: 14px 8px;
+    gap: 10px;
+    font-size: 15px;
+    overflow: visible;
   }
-}
-
-@media (min-width: 1180px) {
-  .cards:has(.seat-card:nth-child(4)) {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
+  .decision h2 { font-size: 20px; line-height: 1.2 }
+  .controls .buttons { gap: 8px; max-width: 100% }
+  .controls .decision { gap: 9px }
+  .board .pawns .token { font-size: max(7px, 2cqw) }
+  .controls .jail-choice p, .controls .jail-choice .buttons { max-width: 96% }
+  .controls button, .controls input { padding: 9px 13px; font-size: 16px; border-radius: 8px; min-height: 44px }
+  .payment { font-size: 13px; color: var(--muted) }
+  .dice span { width: 28px; padding: 4px; gap: 2px }
+  .bids .buttons:first-child button { padding-inline: 8px }
+  .bids input { width: 88px }
+  .tools { margin-top: 8px }
+  .seatline { margin-block: 4px; padding: 7px }
+  .row h3 { font-size: 18px }
+  .seatline .token { font-size: 16px }
 }

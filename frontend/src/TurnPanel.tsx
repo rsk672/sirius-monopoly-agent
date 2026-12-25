@@ -144,15 +144,11 @@ export default function TurnPanel({catalog,game,busy,onAction,onModal}: TablePro
   }
   const labels: Partial<Record<Action['type'],string>>={roll:'Бросить кубики',
     buy:'Купить за '+money(catalog.board[p.pos].price),auction:'На аукцион',accept:'Принять',reject:'Отказаться',counter:'Встречная цена'};
-  if (phase === 'end') return <div className="decision" role="status">
-    <h2>Партия завершена</h2>
-    <p>Раунд {game.round} · {game.end_type === 'survival' ? 'Остался один игрок' : 'Итог по капиталу'}</p>
-    <p>{game.winner_ids.length > 1 ? 'Ничья' : 'Первое место'} · {game.winner_ids.map(i=>game.players[i].name).join(', ')} · {money(view.worth[game.winner_ids[0]])}</p>
-  </div>;
-  const title={roll:human?'Ваш ход':p.name,buy:human?'Купить объект?':'Покупка',auction:'Аукцион',reply:trade ? tradeDirection(game) : 'Сделка'}[phase];
+  if (phase === 'end') return null;
+  const title={roll:human?'Ваш ход':p.name,buy:human?'Купить объект?':'Покупка',auction:auction ? 'Аукцион · '+catalog.board[auction.lot].name : 'Аукцион',reply:trade ? tradeDirection(game) : 'Сделка'}[phase];
   let info=p.jail?'Тюрьма · попытка '+(4-p.jail)+' из 3':game.doubles?'Дубль · ещё один бросок':'';
   if(phase==='buy') info=catalog.board[p.pos].name+' · После покупки '+money(p.cash-catalog.board[p.pos].price);
-  if(auction) info=(auction.leader<0?'Первая ставка от 1 $':game.players[auction.leader].name+' · '+money(auction.bid))+' · '+(human?'до '+money(p.cash):'ставит '+p.name);
+  if(auction) info=money(catalog.board[auction.lot].price)+' по номиналу · '+(auction.leader<0?'Первая ставка от 1 $':game.players[auction.leader].name+' · '+money(auction.bid))+' · '+(human?'до '+money(p.cash):'ставит '+p.name);
   if (trade) {
     const buyer=game.players[trade.from], seller=game.players[trade.to];
     const partner=buyer.kind==='human' ? seller : buyer;
@@ -163,6 +159,7 @@ export default function TurnPanel({catalog,game,busy,onAction,onModal}: TablePro
   if(trade && game.mortgaged[trade.lot]) info+=' · в залоге, покупатель платит банку от '+money(catalog.board[trade.lot].interest);
   return <div className="decision">
     <h2>{title}</h2>
+    {!human && p.llm && busy && <p role="status">Агент выбирает ход…</p>}
     {info && <p>{info}</p>}
     {human && (auction ? <Bid key={auction.bid} game={game} busy={busy} onAction={onAction}/> :
       <div className="buttons">

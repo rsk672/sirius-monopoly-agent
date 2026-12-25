@@ -1,4 +1,5 @@
 import type { Catalog, Game, TableProps, Tile } from './types';
+import { WinterScene, Train } from './Winter';
 import { Icon, Token, money } from './ui';
 
 const icons: Partial<Record<Tile['kind'],string>> = {
@@ -111,7 +112,8 @@ export function TileDetails(props: TileProps) {
   };
   return <>
     <h2 className="tile-title" style={{borderTop:'12px solid '+(catalog.AREAS[tile.group]?.[1] || '#205747')}}>{tile.name}</h2>
-    <p>{info[tile.kind]}</p>
+    {tile.kind === 'station' && <Train />}
+    {info[tile.kind] && <p>{info[tile.kind]}</p>}
     {['lot','station','utility'].includes(tile.kind) && <>
       <p>Цена {money(tile.price)} · {owner < 0 ? 'Свободно' : 'Владелец — '+game.players[owner].name}</p>
       {owner >= 0 && <strong className="rent-line">
@@ -168,52 +170,68 @@ function Skyline() {
   </div>;
 }
 
+// Мягкий перенос разделяет длинное название только на узкой клетке.
+function tileLabel(tile: Tile) {
+  const name = tile.short || tile.name.replace(' улица', '').replace('проспект', 'пр-т')
+    .replace('бульвар', 'б-р').replace('площадь', 'пл.');
+  return name.replace(/ская/g, '\u00adская').replace(/ский/g, '\u00adский')
+    .replace('Маяковского', 'Маяков\u00adского').replace('Парковая', 'Парко\u00adвая');
+}
+
 const dots = [[],[5],[1,9],[1,5,9],[1,3,7,9],[1,3,5,7,9],[1,3,4,6,7,9]];
 export default function Board({catalog,game,onTile,children}: {catalog:Catalog; game:Game; onTile:(i:number)=>void; children:React.ReactNode}) {
   const actor = game.players[game.view.actor];
-  const payment = game.events.find(e=>['buy','cash','build'].includes(e.kind));
-  return <div className="board">
-    {catalog.board.map((t,i)=>{
-      const [row,column,side]=position(i);
-      const owner=game.owners[i], level=game.levels[i];
-      const name=t.short || t.name.replace(' улица','').replace('проспект','пр-т').replace('бульвар','б-р').replace('площадь','пл.');
-      const pledged=game.mortgaged[i];
-      const price=pledged?'В залоге':i===0?'+200 $':owner>=0 ? rentLabel(catalog,game,i) : t.price ? money(t.price) : '';
-      const description=t.name+(owner>=0?' · владелец '+game.players[owner].name+(pledged?' · ':' · '+levels[level]+' · рента '):' ')+price;
-      return <button key={i} title={description} aria-label={description}
-        className={'tile '+side+(i%10===0?' corner':'')+(game.phase!=='end' && actor.pos===i?' landed':'')}
-        style={{gridArea:row+'/'+column,'--stripe':catalog.AREAS[t.group]?.[1]} as React.CSSProperties}
-        onClick={()=>onTile(i)}>
-        {t.kind==='lot' ? <>
-          <span className="stripe"/>
-          <strong className="lot-icon"><Icon name="home" /></strong>
-        </> : (
-          <strong><Icon name={icons[t.kind] || (i===12?'bolt':'water_drop')} /></strong>
-        )}
-        <b>{name}</b>
-        {level>0 && <span className={level===5?'hotel':'houses'}>
-          {level===5 ? 'Отель' : <><Icon name="home" /><span>× {level}</span></>}
-        </span>}
-        {price && <small className={pledged?'pledged':undefined}>
-          {owner>=0 && !pledged && i!==0 && t.kind==='utility'
-            ? <UtilityRent catalog={catalog} game={game} index={i}/>
-            : price}
-        </small>}
-        {owner>=0 && <i className={'owner tone-'+owner} title={game.players[owner].name}>{owner+1}</i>}
-        <span className="pawns">{game.players.filter(p=>!p.out && p.pos===i).map(p=><Token id={p.id} key={p.id}/>)}</span>
-      </button>;
-    })}
-    <div className="center">
-      <Skyline/>
-      <div className="controls">
-        {payment && <div className="payment" aria-live="polite">Последняя операция · {payment.text}</div>}
-        {game.dice && <div className="dice" role="img" aria-label={`На кубиках ${game.dice.join(' и ')}`}>
-          {game.dice.map((d,i)=><span key={i}>
-            {dots[d].map(n=><i key={n} style={{gridArea:Math.ceil(n/3)+'/'+((n-1)%3+1)}}/>)}
-          </span>)}
-        </div>}
-        {children}
+  const payment = game.events[0];
+  const showRoll = game.phase === 'roll' && !actor.jail;
+  return <div className="board-frame">
+    <div className="board">
+      {catalog.board.map((t,i)=>{
+        const [row,column,side]=position(i);
+        const owner=game.owners[i], level=game.levels[i];
+        const pledged=game.mortgaged[i];
+        const price=pledged?'В залоге':i===0?'+200 $':owner>=0 ? rentLabel(catalog,game,i) : t.price ? money(t.price) : '';
+        const description=t.name+(owner>=0?' · владелец '+game.players[owner].name+(pledged?' · ':' · '+levels[level]+' · рента '):' ')+price;
+        return <button key={i} title={description} aria-label={description}
+          className={'tile '+side+(i%10===0?' corner':'')+(game.phase!=='end' && (game.auction?.lot ?? game.trade?.lot ?? actor.pos)===i?' landed':'')}
+          style={{gridArea:row+'/'+column,'--stripe':catalog.AREAS[t.group]?.[1]} as React.CSSProperties}
+          onClick={()=>onTile(i)}>
+          {t.kind==='lot' ? <>
+            <span className="stripe"/>
+            <strong className="lot-icon"><Icon name="home" /></strong>
+          </> : (
+            <strong><Icon name={icons[t.kind] || (i===12?'bolt':'water_drop')} /></strong>
+          )}
+          <b>{tileLabel(t)}</b>
+          {level>0 && <span className={level===5?'hotel':'houses'}>
+            {level===5 ? 'Отель' : <><Icon name="home" /><span>× {level}</span></>}
+          </span>}
+          {price && <small className={pledged?'pledged':undefined}>
+            {owner>=0 && !pledged && i!==0 && t.kind==='utility'
+              ? <UtilityRent catalog={catalog} game={game} index={i}/>
+              : price}
+          </small>}
+          {owner>=0 && <i className={'owner tone-'+owner} title={game.players[owner].name}>{owner+1}</i>}
+          <span className="pawns">{game.players.filter(p=>!p.out && p.pos===i).map(p=><Token id={p.id} key={p.id}/>)}</span>
+        </button>;
+      })}
+      <div className="center">
+        <Skyline/>
+        <WinterScene />
+        <div className="balance">
+          <span>Ваш баланс</span>
+          <strong>{money(game.players[0].cash)}</strong>
+          <span>Раунд {game.round} из {catalog.cap}</span>
+        </div>
       </div>
+    </div>
+    <div className="controls">
+      {showRoll && payment && ['buy','cash','build'].includes(payment.kind) && <div className="payment" aria-live="polite">{payment.text}</div>}
+      {(showRoll || game.phase === 'buy') && game.dice && <div className="dice" role="img" aria-label={`На кубиках ${game.dice.join(' и ')}`}>
+        {game.dice.map((d,i)=><span key={i}>
+          {dots[d].map(n=><i key={n} style={{gridArea:Math.ceil(n/3)+'/'+((n-1)%3+1)}}/>)}
+        </span>)}
+      </div>}
+      {children}
     </div>
   </div>;
 }

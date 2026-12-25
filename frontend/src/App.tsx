@@ -6,16 +6,19 @@ import Tournament from './Tournament';
 import Table, { Assets } from './Table';
 import { TradeForm } from './TurnPanel';
 import { TileDetails } from './Board';
-import { Dialog } from './ui';
+import { Dialog, Icon } from './ui';
 import Rules from './Rules';
+import Snow from './Snow';
+import Fireworks from './Fireworks';
 
 const speeds: [number,string][] = [
-  [850, 'Обычная · 850 мс'],
-  [250, 'Быстрая · 250 мс'],
-  [80, 'Очень быстрая · 80 мс'],
-  [0, 'Без задержки'],
+  [0, 'Без задержки (0 мс)'],
+  [80, 'Очень маленькая (80 мс)'],
+  [250, 'Маленькая (250 мс)'],
+  [850, 'Средняя (850 мс)'],
 ];
 const speedKey = 'monopoly.botDelay';
+const soundKey = 'monopoly.sound';
 
 function savedDelay() {
   try {
@@ -26,26 +29,49 @@ function savedDelay() {
   }
 }
 
+function savedSound() {
+  try {
+    return localStorage.getItem(soundKey) === 'on';
+  } catch {
+    return false;
+  }
+}
+
 export default function App({ catalog }: {catalog:Catalog}) {
   const [tournament, setTournament] = useState(false);
   const [game, setGame] = useState<Game|null>(null);
   const [modal, setModal] = useState<Modal|null>(null);
   const [busy, setBusy] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [celebration, setCelebration] = useState(0);
 
   const [delay, setDelay] = useState(savedDelay);
 
   const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'dark');
+  const [sound, setSound] = useState(savedSound);
 
   function changeTheme(value:string) {
     setTheme(value);
     document.documentElement.dataset.theme = value;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', value === 'light' ? '#f5f6fb' : '#101322');
+    const color = value === 'light' ? '#f5f6fb' : value === 'newyear' ? '#0c1713' : '#101322';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
     try {
       localStorage.setItem('monopoly.theme', value);
     } catch {
       // Без доступа к хранилищу тема действует до обновления страницы.
     }
+  }
+
+  function toggleSound() {
+    setSound(value => {
+      const next = !value;
+      try {
+        localStorage.setItem(soundKey, next ? 'on' : 'off');
+      } catch {
+        // При отключённом хранилище настройка действует до обновления страницы.
+      }
+      return next;
+    });
   }
 
   function changeSpeed(event:React.ChangeEvent<HTMLSelectElement>) {
@@ -63,6 +89,10 @@ export default function App({ catalog }: {catalog:Catalog}) {
     setModal(null);
     try {
       const next = await api(path, body);
+      const deal = game && next.game_id === game.game_id ? game.trade : null;
+      if (deal && next.trade === null && next.owners[deal.lot] === deal.from) {
+        setCelebration(value => value + 1);
+      }
       setGame(next);
       setPaused(false);
     } catch (error) {
@@ -93,20 +123,24 @@ export default function App({ catalog }: {catalog:Catalog}) {
 
   return (
     <>
+      <Fireworks burst={celebration} sound={theme === 'newyear' && sound} />
+      {theme === 'newyear' && <Snow />}
       <header className="mast">
         <div className="shell mast-inner">
           <a className="brand" href="/" title="На главную">
-            <span className="mark" aria-hidden="true"><i /><i /><i /><i /></span>
+            <span className="brand-mark"><img className="mark" src="/dice.svg" alt="" aria-hidden="true" /><img className="hat" src="/hat.png" alt="" aria-hidden="true" /></span>
             Монополия
           </a>
-          {!game && <button className="light" disabled={busy} onClick={() => setTournament(!tournament)}>
-            {tournament ? '← К игре' : 'Турнир ботов'}
+          {!game && <button className="light icon-button" disabled={busy} onClick={() => setTournament(!tournament)}>
+            {tournament ? <><Icon name="arrow_back" /><span>К игре</span></> : <><Icon name="emoji_events" /><span>Турнир ботов</span></>}
           </button>}
-          <button className="rules" onClick={() => setModal({ kind: 'rules' })}>Правила</button>
-          <button className="light settings" aria-label="Настройки" onClick={() => setModal({ kind: 'settings' })}>
-            <span aria-hidden="true">⚙</span><span> Настройки</span>
+          <button className="rules compact icon-button" aria-label="Правила" title="Правила" onClick={() => setModal({ kind: 'rules' })}><Icon name="menu_book" /><span>Правила</span></button>
+          <button className="light settings compact icon-button" aria-label="Настройки" title="Настройки" onClick={() => setModal({ kind: 'settings' })}>
+            <Icon name="settings" /><span>Настройки</span>
           </button>
-          {game && <button className="light" disabled={busy} onClick={() => setGame(null)}>+ Новая игра</button>}
+          {game && <button className="light compact new-game icon-button" aria-label="Новая игра" title="Новая игра" disabled={busy} onClick={() => setGame(null)}>
+            <Icon name="add" /><span>Новая игра</span>
+          </button>}
         </div>
       </header>
       <main className="shell">
@@ -127,15 +161,28 @@ export default function App({ catalog }: {catalog:Catalog}) {
           {modal.kind === 'settings' && <>
             <fieldset className="theme-choice">
               <legend>Тема</legend>
-              <button className="light" aria-pressed={theme === 'light'} onClick={() => changeTheme('light')}>☀ Белая</button>
-              <button className="light" aria-pressed={theme === 'dark'} onClick={() => changeTheme('dark')}>☾ Чёрная</button>
+              <button className="light icon-button" aria-pressed={theme === 'light'} onClick={() => changeTheme('light')}>
+                <Icon name="light_mode" /><span>Светлая</span>
+              </button>
+              <button className="light icon-button" aria-pressed={theme === 'dark'} onClick={() => changeTheme('dark')}>
+                <Icon name="dark_mode" /><span>Темная</span>
+              </button>
+              <button className="light icon-button" aria-pressed={theme === 'newyear'} onClick={() => changeTheme('newyear')}>
+                <Icon name="ac_unit" /><span>Новый год</span>
+              </button>
             </fieldset>
-            <label>Скорость ходов ботов
+            {theme === 'newyear' && <>
+              <button className="light icon-button sound-toggle" aria-pressed={sound} onClick={toggleSound}>
+                <Icon name={sound ? 'volume_up' : 'volume_off'} /><span>{sound ? 'Выключить звуки' : 'Включить звуки'}</span>
+              </button>
+              <p>Звук фейерверков в новогодней теме.</p>
+            </>}
+            <label>Задержка между ходами
               <select value={delay} onChange={changeSpeed}>
                 {speeds.map(([ms, name]) => <option key={ms} value={ms}>{name}</option>)}
               </select>
             </label>
-            <p>Задержка перед каждым действием бота. Изменение действует и в текущей партии.</p>
+            <p>Применяется сразу.</p>
           </>}
           {modal.kind === 'rules' && <Rules catalog={catalog} />}
           {modal.kind === 'error' && <p role="alert">{modal.text}</p>}

@@ -6,15 +6,18 @@
   <meta name="theme-color" content="#101322" />
   <script>
     try {
-      if (localStorage.getItem('monopoly.theme') === 'light') {
-        document.documentElement.dataset.theme = 'light';
-        document.querySelector('meta[name="theme-color"]').content = '#f5f6fb';
+      const theme = localStorage.getItem('monopoly.theme');
+      if (theme === 'light' || theme === 'newyear') {
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content =
+          theme === 'light' ? '#f5f6fb' : '#0c1713';
       }
     } catch {}
   </script>
   <link rel="stylesheet" href="/theme.css" />
-  <title>Монополия · Игровая арена</title>
-  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/material-symbols.css" />
+  <title>Монополия</title>
+  <link rel="icon" href="/dice.png" />
 </head>
 <body>
   <div id="app"></div>

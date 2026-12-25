@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Catalog, Requests } from './types';
-import { AgentSettings, Token, money, readAgentOptions, usesManualReserve } from './ui';
+import { AgentSettings, Icon, Token, money, readAgentOptions, usesManualReserve } from './ui';
 
 const descriptions: Record<string,string> = {
   simple: 'Покупает свободные объекты и участвует в торгах с учётом резерва.',
@@ -22,11 +22,16 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const seed = form.get('seed');
+    const playerNames = [
+      String(form.get('player-name') ?? '').trim() || null,
+      ...selectedBots.map((_, i) => String(form.get('name-' + i) ?? '').trim() || null),
+    ];
     onStart({
       bots: selectedBots,
       llm_options: selectedBots.map((code, i) => code === 'llm' ? readAgentOptions(form, i) : null),
       seed: seed === '' ? (Date.now() >>> 0) : Number(seed),
       bot_params: showReserve ? { reserve: Number(form.get('reserve')) } : {},
+      ...(playerNames.some(Boolean) ? { player_names: playerNames } : {}),
     });
   }
 
@@ -47,12 +52,21 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
         <article className="seat-card tone-0">
           <div className="seat-top"><Token id={0} /> Первый ход</div>
           <h3 className="pick">Вы</h3>
+          <label>Ваше имя
+            <input name="player-name" maxLength={24} placeholder="Вы" autoComplete="off" />
+          </label>
           <p>Бросьте кубики. Нажмите на участок, чтобы посмотреть его цену и аренду.</p>
           <label>Соперники
             <select name="opponents" value={count} onChange={event=>setCount(Number(event.target.value))}><option value="1">1 бот</option><option value="2">2 бота</option><option value="3">3 бота</option></select>
           </label>
         </article>
-        {selectedBots.map((code,i) =>
+        {selectedBots.map((code,i) => {
+          const baseName = catalog.bots[code] ?? 'Бот';
+          const sameType = selectedBots.filter(c => c === code).length;
+          const defaultName = sameType > 1
+            ? baseName + ' ' + selectedBots.slice(0, i + 1).filter(c => c === code).length
+            : baseName;
+          return (
           <article key={i} className={'seat-card tone-'+(i+1)}>
             <label className="seat-top" htmlFor={'bot-'+i}><Token id={i+1} /> Соперник {i+1}</label>
             <select className="pick" name="bot" id={'bot-'+i} value={code}
@@ -64,10 +78,14 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
                 <option key={id} value={id}>{name}</option>
               )}
             </select>
+            <label>Имя соперника
+              <input name={'name-' + i} maxLength={24} placeholder={defaultName} autoComplete="off" />
+            </label>
             <p>{descriptions[code] ?? 'Выбранная стратегия будет управлять этим соперником.'}</p>
             {code === 'llm' && <AgentSettings index={i} />}
           </article>
-        )}
+          );
+        })}
       </div>
       <div className="launch">
         <div className="config">
@@ -80,8 +98,8 @@ export default function Setup({ catalog, busy, onStart }: {catalog:Catalog; busy
             </label>
           )}
         </div>
-        <button className="primary" disabled={busy}>
-          {busy && selectedBots.includes('llm') ? 'Начинаем партию…' : 'Начать партию →'}
+        <button className="primary icon-button" disabled={busy}>
+          <span>{busy ? 'Начинаем партию…' : 'Начать партию'}</span><Icon name="arrow_forward" />
         </button>
       </div>
     </form>

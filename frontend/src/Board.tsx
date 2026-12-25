@@ -1,7 +1,11 @@
 import type { Catalog, Game, TableProps, Tile } from './types';
-import { Token, money } from './ui';
+import { Icon, Token, money } from './ui';
 
-const icons: Partial<Record<Tile['kind'],string>> = { start:'←', jail:'▥', parking:'P', go_to_jail:'→', chance:'?', chest:'▣', tax:'%', station:'🚂' };
+const icons: Partial<Record<Tile['kind'],string>> = {
+  start: 'arrow_back', jail: 'local_police', parking: 'local_parking',
+  go_to_jail: 'arrow_forward', chance: 'help', chest: 'inventory_2',
+  tax: 'percent', station: 'train',
+};
 const levels = ['Без построек','1 дом','2 дома','3 дома','4 дома','Отель'];
 
 function position(i:number) {
@@ -11,11 +15,22 @@ function position(i:number) {
   return [i-29,11,'right'];
 }
 
+function utilityRent(catalog:Catalog, game:Game, i:number) {
+  const both = catalog.board.every((t,j) => t.kind !== 'utility' || game.owners[j] === game.owners[i]);
+  return both ? 10 : 4;
+}
+
 function rentLabel(catalog:Catalog, game:Game, i:number) {
   if (game.mortgaged[i]) return money(0);
   if (catalog.board[i].kind !== 'utility') return money(game.view.rent[i]);
-  const both = catalog.board.every((t,j) => t.kind !== 'utility' || game.owners[j] === game.owners[i]);
-  return both ? '10 × 🎲' : '4 × 🎲';
+  return utilityRent(catalog, game, i) + ' × кубики';
+}
+
+function UtilityRent({catalog,game,index}: {catalog:Catalog; game:Game; index:number}) {
+  return <span className="icon-label">
+    <span>{utilityRent(catalog, game, index)} ×</span>
+    <Icon name="casino" label="кубики" />
+  </span>;
 }
 
 type TileProps = Pick<TableProps,'catalog'|'game'|'busy'|'onAction'> & {index:number};
@@ -95,11 +110,16 @@ export function TileDetails(props: TileProps) {
     utility:'Умножьте сумму кубиков на 4 за одну службу или на 10 за обе.',
   };
   return <>
-    <h2 style={{borderTop:'12px solid '+(catalog.AREAS[tile.group]?.[1] || '#205747')}}>{tile.name}</h2>
+    <h2 className="tile-title" style={{borderTop:'12px solid '+(catalog.AREAS[tile.group]?.[1] || '#205747')}}>{tile.name}</h2>
     <p>{info[tile.kind]}</p>
     {['lot','station','utility'].includes(tile.kind) && <>
       <p>Цена {money(tile.price)} · {owner < 0 ? 'Свободно' : 'Владелец — '+game.players[owner].name}</p>
-      {owner >= 0 && <strong>Рента {rentLabel(catalog,game,index)} {tile.kind==='lot' && '· '+levels[game.levels[index]]}</strong>}
+      {owner >= 0 && <strong className="rent-line">
+        Рента {tile.kind==='utility' && !game.mortgaged[index]
+          ? <UtilityRent catalog={catalog} game={game} index={index}/>
+          : rentLabel(catalog,game,index)}
+        {tile.kind==='lot' && ' · '+levels[game.levels[index]]}
+      </strong>}
       {tile.mortgage>0 && <BankOptions {...props}/>}
     </>}
     {tile.kind==='lot' && <>
@@ -122,23 +142,29 @@ function Skyline() {
         </pattern>
         <linearGradient id="sun" x2="0" y2="1"><stop stopColor="#ffd097"/><stop offset="1" stopColor="#c17d83"/></linearGradient>
       </defs>
-      {Array.from({length:78},(_,i)=><circle key={i} cx={(i*137)%600} cy={(i*i*73)%220} r={i%3*.45+.45} fill="#fff1ce" opacity=".65"/>)}
-      <circle cx="300" cy="254" r="103" stroke="#ffd19e" fill="none" opacity=".45"/>
-      <circle cx="300" cy="254" r="97" fill="url(#sun)"/>
+      {Array.from({length:78},(_,i)=><circle className="star" key={i} cx={(i*137)%600} cy={(i*i*73)%220} r={i%3*.45+.45} fill="#fff1ce" opacity=".65"/>)}
+      <circle className="sun-halo" cx="300" cy="254" r="103" stroke="#ffd19e" fill="none" opacity=".45"/>
+      <circle className="sun" cx="300" cy="254" r="97" fill="url(#sun)"/>
       {['#696598','#242844','#181d37'].map((color,j)=>
         <g key={color}>{Array.from({length:24},(_,i)=>{
           const x=i*27-9*j, y=174+j*35+((i*71+j*17)%61);
-          return <g key={i}><rect x={x} y={y} width="28" height="160" fill={color}/>
+          return <g key={i}><rect className={'building layer-'+j} x={x} y={y} width="28" height="160" fill={color}/>
+            <rect className="snowcap" x={x-1} y={y-3} width="30" height="5" rx="2.5"/>
             <rect x={x+4} y={y+6} width="19" height="130" fill="url(#windows)"/></g>;
         })}</g>)}
       {[115,300,485].map(x=><g key={x} transform={'translate('+x+' '+(x===300?0:46)+')'}>
-        <path fill="#191f3c" d="M-50 315V250H-31V222H-17V198H-8L0 155L8 198H17V222H31V250H50V315Z"/>
+        <path className="tower" fill="#191f3c" d="M-50 315V250H-31V222H-17V198H-8L0 155L8 198H17V222H31V250H50V315Z"/>
+        <path className="snowcap" d="M-12 201L0 150L12 201Q6 194 0 200Q-6 194-12 201Z"/>
         <path fill="url(#windows)" d="M-43 315V255H-25V228H-12V205H12V228H25V255H43V315Z"/>
         <text y="161" fill="#ffe090" textAnchor="middle" fontSize="20">★</text>
       </g>)}
-      <path d="M0 297Q300 327 600 297V315H0Z" fill="#191f39" stroke="#928eb8"/>
+      <path className="ground" d="M0 297Q300 327 600 297V315H0Z" fill="#191f39" stroke="#928eb8"/>
+      <g className="flurry" fill="#f4f9ff">
+        {Array.from({length:30},(_,i)=><circle key={i} cx={(i*191+37)%600} cy={(i*i*57)%290} r={i%4*.55+.55} opacity={(i%3+2)*.2}/>)}
+      </g>
     </svg>
-    <div className="logo">Монополия</div><div className="moscow">◆ МОСКВА ◆</div>
+    <div className="logo">Монополия</div>
+    <div className="moscow"><Icon name="diamond" /><span>МОСКВА</span><Icon name="diamond" /></div>
   </div>;
 }
 
@@ -158,10 +184,21 @@ export default function Board({catalog,game,onTile,children}: {catalog:Catalog; 
         className={'tile '+side+(i%10===0?' corner':'')+(game.phase!=='end' && actor.pos===i?' landed':'')}
         style={{gridArea:row+'/'+column,'--stripe':catalog.AREAS[t.group]?.[1]} as React.CSSProperties}
         onClick={()=>onTile(i)}>
-        {t.kind==='lot' ? <span className="stripe"/> : <strong>{icons[t.kind] || (i===12?'⚡':'💧')}</strong>}
+        {t.kind==='lot' ? <>
+          <span className="stripe"/>
+          <strong className="lot-icon"><Icon name="home" /></strong>
+        </> : (
+          <strong><Icon name={icons[t.kind] || (i===12?'bolt':'water_drop')} /></strong>
+        )}
         <b>{name}</b>
-        {level>0 && <span className={level===5?'hotel':'houses'}>{level===5?'Отель':'⌂ × '+level}</span>}
-        {price && <small className={pledged?'pledged':undefined}>{price}</small>}
+        {level>0 && <span className={level===5?'hotel':'houses'}>
+          {level===5 ? 'Отель' : <><Icon name="home" /><span>× {level}</span></>}
+        </span>}
+        {price && <small className={pledged?'pledged':undefined}>
+          {owner>=0 && !pledged && i!==0 && t.kind==='utility'
+            ? <UtilityRent catalog={catalog} game={game} index={i}/>
+            : price}
+        </small>}
         {owner>=0 && <i className={'owner tone-'+owner} title={game.players[owner].name}>{owner+1}</i>}
         <span className="pawns">{game.players.filter(p=>!p.out && p.pos===i).map(p=><Token id={p.id} key={p.id}/>)}</span>
       </button>;

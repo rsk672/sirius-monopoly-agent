@@ -58,6 +58,15 @@ export function Token({ id }: {id:number}) {
   return <span className={'token tone-' + id} aria-hidden="true">{id + 1}</span>;
 }
 
+export function Icon({ name, label, className }: {name:string; label?:string; className?:string}) {
+  return <span
+    className={'material-symbols-rounded' + (className ? ' ' + className : '')}
+    aria-hidden={label ? undefined : true}
+    role={label ? 'img' : undefined}
+    aria-label={label}
+  >{name}</span>;
+}
+
 function outside(event: React.MouseEvent<HTMLDialogElement>) {
   const box = event.currentTarget.getBoundingClientRect();
   return event.target === event.currentTarget && (
@@ -97,8 +106,8 @@ export function Dialog({ onClose, children, kind }: {
     >
       {title && <header className="dialog-heading">
         <h2>{title}</h2>
-        <button type="button" className="light" onClick={onClose} aria-label={kind === 'rules' ? 'Закрыть правила' : 'Закрыть настройки'}>
-          <span>Закрыть</span> <b aria-hidden="true">×</b>
+        <button type="button" className="light icon-button" onClick={onClose} aria-label={kind === 'rules' ? 'Закрыть правила' : 'Закрыть настройки'}>
+          <span className="close-label">Закрыть</span><Icon name="close" />
         </button>
       </header>}
       {children}

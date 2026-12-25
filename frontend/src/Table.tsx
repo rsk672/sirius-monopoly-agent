@@ -1,14 +1,15 @@
 import type { Catalog, TableProps, Tile } from './types';
 import Board from './Board';
 import TurnPanel from './TurnPanel';
-import { Token, money } from './ui';
+import { Icon, Token, money } from './ui';
 
 function AssetMark({catalog,tile,index}: {catalog:Catalog;tile:Tile;index:number}) {
   if (tile.kind === 'lot') {
     const [name,color] = catalog.AREAS[tile.group];
     return <span className="district" role="img" aria-label={name} title={name} style={{backgroundColor:color}}/>;
   }
-  return <span role="img" aria-label={tile.name}>{tile.kind==='station'?'🚂':index===12?'⚡':'💧'}</span>;
+  const icon = tile.kind==='station' ? 'train' : index===12 ? 'bolt' : 'water_drop';
+  return <Icon name={icon} label={tile.name} className="asset-icon" />;
 }
 
 export function Assets({catalog,game,onModal,onAction,busy,owner=0}: TableProps & {owner?:number}) {
@@ -80,16 +81,23 @@ export default function Table(props:TableProps) {
           <strong>{money(p.cash)}</strong>
         </button>)}
         <div className="tools">
-          <button className="light" disabled={busy} onClick={()=>onModal({kind:'assets'})}>Имущество{actor===0 && actions.includes('build')?' +':''}</button>
-          <button className="light" disabled={busy || (myTurn && remaining===0)}
+          <button className="light icon-button" disabled={busy} onClick={()=>onModal({kind:'assets'})}>
+            <span>Имущество</span>{actor===0 && actions.includes('build') && <Icon name="add" />}
+          </button>
+          <button className="light icon-button" disabled={busy || (myTurn && remaining===0)}
             title={myTurn?'Осталось предложений на этот ход — '+remaining:'Предложить сделку можно перед своим броском'}
             onClick={()=>onModal({kind:'trade',action:actions.includes('offer')?'offer':'sell'})}>
-            ⇄ Сделка{myTurn && ' · '+remaining+'/'+catalog.trade_limit}
+            <Icon name="swap_horiz" />
+            <span>Сделка{myTurn && ' · '+remaining+'/'+catalog.trade_limit}</span>
           </button>
         </div>
         <small className="key">Номер в квадрате — владелец, в круге — фишка</small>
       </section>
-      <section className="panel row"><h3>Банк</h3><span>⌂ Домов {stock.houses}</span><span>▥ Отелей {stock.hotels}</span></section>
+      <section className="panel row">
+        <h3>Банк</h3>
+        <span className="icon-label"><Icon name="home" /><span>Домов {stock.houses}</span></span>
+        <span className="icon-label"><Icon name="hotel" /><span>Отелей {stock.hotels}</span></span>
+      </section>
       <section className="panel feed">
         <div className="row"><h3>История ходов</h3><small>Seed {game.seed}</small></div>
         {!game.events.length && <p>Здесь появятся первые ходы.</p>}

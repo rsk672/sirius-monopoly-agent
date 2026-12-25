@@ -94,7 +94,7 @@ export type Game = SessionRef & {
 
 // Тело каждого POST-запроса. Все три возвращают новый снимок Game.
 export type Requests = {
-  new: { seed: number; bot_params: { reserve?: number }; llm_options?: (AgentOptions | null)[] } & (
+  new: { player_names?: (string|null)[]; seed: number; bot_params: { reserve?: number }; llm_options?: (AgentOptions | null)[] } & (
     { bot: string; opponents: number } | { bots: string[] }
   );
   action: SessionRef & { action: Action };

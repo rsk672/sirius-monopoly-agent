@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" width="200" height="220" role="img" aria-label="Игральный кубик">
+  <defs>
+    <linearGradient id="face-top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fffdf7"/>
+      <stop offset="1" stop-color="#f3ecdf"/>
+    </linearGradient>
+    <linearGradient id="face-left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f5efe2"/>
+      <stop offset="1" stop-color="#e1d8c7"/>
+    </linearGradient>
+    <linearGradient id="face-right" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e9e0d0"/>
+      <stop offset="1" stop-color="#d3c8b6"/>
+    </linearGradient>
+    <clipPath id="cube-clip">
+      <path d="M26.0 79.0 Q26 66 37.9 60.8 L88.1 39.2 Q100 34 111.9 39.2 L162.1 60.8 Q174 66 174.0 79.0 L174.0 141.0 Q174 154 162.1 159.2 L111.9 180.8 Q100 186 88.1 180.8 L37.9 159.2 Q26 154 26.0 141.0 Z"/>
+    </clipPath>
+  </defs>
+
+  <g>
+    <g clip-path="url(#cube-clip)">
+      <!-- подложка: перекрывает возможные швы между гранями -->
+      <path d="M26 66L100 34L174 66V154L100 186L26 154Z" fill="#ece3d4" stroke="#ece3d4" stroke-width="8" stroke-linejoin="round"/>
+      <!-- левая грань (1) -->
+      <polygon points="26,66 100,98 100,186 26,154" fill="url(#face-left)"/>
+      <!-- правая грань (2) -->
+      <polygon points="100,98 174,66 174,154 100,186" fill="url(#face-right)"/>
+      <!-- верхняя грань (3) -->
+      <polygon points="26,66 100,34 174,66 100,98" fill="url(#face-top)"/>
+
+      <!-- мягкие внутренние переходы вместо жёстких рёбер -->
+      <g fill="none" stroke-linecap="round" opacity=".28">
+        <path d="M32 68 L100 98 L168 68" stroke="#fffdf7" stroke-width="1.2"/>
+        <path d="M100 98 L100 181" stroke="#d8cebd" stroke-width="1"/>
+      </g>
+
+      <!-- точки -->
+      <g fill="#212640">
+        <!-- верх: 3 -->
+        <g transform="matrix(74 -32 74 32 26 66)">
+          <circle cx=".25" cy=".75" r=".1"/>
+          <circle cx=".5" cy=".5" r=".1"/>
+          <circle cx=".75" cy=".25" r=".1"/>
+        </g>
+        <!-- левая: 1 -->
+        <g transform="matrix(74 32 0 88 26 66)">
+          <circle cx=".5" cy=".5" r=".105"/>
+        </g>
+        <!-- правая: 2 -->
+        <g transform="matrix(74 -32 0 88 100 98)">
+          <circle cx=".28" cy=".3" r=".1"/>
+          <circle cx=".72" cy=".7" r=".1"/>
+        </g>
+      </g>
+    </g>
+    <!-- мягкий контур скруглённого кубика -->
+    <path d="M26.0 79.0 Q26 66 37.9 60.8 L88.1 39.2 Q100 34 111.9 39.2 L162.1 60.8 Q174 66 174.0 79.0 L174.0 141.0 Q174 154 162.1 159.2 L111.9 180.8 Q100 186 88.1 180.8 L37.9 159.2 Q26 154 26.0 141.0 Z"
+      fill="none" stroke="#c9beac" stroke-width="1.5" opacity=".7"/>
+  </g>
+</svg>

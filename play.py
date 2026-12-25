@@ -33,6 +33,14 @@ FILES = {
     "/town.svg": (PUBLIC / "town.svg", "image/svg+xml"),
     "/moscow-day.svg": (PUBLIC / "moscow-day.svg", "image/svg+xml"),
     "/landmarks.webp": (PUBLIC / "landmarks.webp", "image/webp"),
+    "/material-symbols.css": (PUBLIC / "material-symbols.css", "text/css"),
+    "/material-symbols.woff2": (PUBLIC / "material-symbols.woff2", "font/woff2"),
+    "/snowflakes.png": (PUBLIC / "snowflakes.png", "image/png"),
+    "/fireworks.png": (PUBLIC / "fireworks.png", "image/png"),
+    "/crackle01.wav": (PUBLIC / "crackle01.wav", "audio/wav"),
+    "/dice.svg": (PUBLIC / "dice.svg", "image/svg+xml"),
+    "/dice.png": (PUBLIC / "dice.png", "image/png"),
+    "/hat.png": (PUBLIC / "hat.png", "image/png"),
 }
 
 
@@ -109,12 +117,26 @@ def new_session(body):
     options = body.get("llm_options", [None] * len(codes))
     if not isinstance(options, list) or len(options) != len(codes):
         raise ValueError("Проверьте число настроек ИИ для выбранных соперников.")
-    players = [Player(id=0, name="Вы")]
+    names = body.get("player_names") or []
+    if (not isinstance(names, list) or len(names) > 4
+            or any(n is not None and not isinstance(n, str) for n in names)):
+        raise ValueError("Проверьте имена игроков.")
+
+    def player_name(seat):
+        raw = names[seat] if seat < len(names) else None
+        name = raw.strip() if isinstance(raw, str) else ""
+        if len(name) > 24:
+            raise ValueError("Имя игрока не должно превышать 24 символа.")
+        return name
+
+    players = [Player(id=0, name=player_name(0) or "Вы")]
+
     for seat, code in enumerate(codes, start=1):
         if not isinstance(code, str) or code not in BOTS:
             raise ValueError("Выберите бота из списка.")
-        name = BOTS[code]["name"]
-        if codes.count(code) > 1:
+        custom_name = player_name(seat)
+        name = custom_name or BOTS[code]["name"]
+        if not custom_name and codes.count(code) > 1:
             name += f" {codes[:seat].count(code)}"
         params = body.get("bot_params", {})
         agent_options = options[seat - 1]

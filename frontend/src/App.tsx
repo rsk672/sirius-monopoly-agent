@@ -10,6 +10,7 @@ import { Dialog, Icon } from './ui';
 import Rules from './Rules';
 import Snow, { PurchaseSnow } from './Snow';
 import Fireworks from './Fireworks';
+import hat from './hat.png?inline';
 
 const speeds: [number,string][] = [
   [0, 'Без задержки (0 мс)'],
@@ -49,6 +50,19 @@ export default function App({ catalog }: {catalog:Catalog}) {
 
   const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'newyear');
   const [sound, setSound] = useState(savedSound);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      // Физическая клавиша F работает и в русской раскладке.
+      if (event.code !== 'KeyF' || event.defaultPrevented || event.repeat || event.isComposing) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return;
+      setCelebration(value => value + 1);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   function changeTheme(value:string) {
     setCelebration(0);
@@ -143,7 +157,10 @@ export default function App({ catalog }: {catalog:Catalog}) {
       <header className="mast">
         <div className="shell mast-inner">
           <div className="brand">
-            <img className="mark" src="/dice.svg" alt="" />
+            <span className="brand-mark">
+              <img className="mark" src="/dice.svg" alt="" />
+              {theme === 'newyear' && <img className="hat" src={hat} alt="" />}
+            </span>
             Монополия
           </div>
           <button className="rules compact icon-button" aria-label="Правила" title="Правила" onClick={() => setModal({ kind: 'rules' })}><Icon name="menu_book" /><span>Правила</span></button>

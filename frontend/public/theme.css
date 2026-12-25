@@ -83,7 +83,17 @@ small { color: var(--muted) }
 .mast-inner>button { font-size: 15px; background: transparent; padding-inline: 12px }
 .mast-inner>button:hover, .mast-inner .new-game { background: var(--field) }
 .brand { font-size: 22px; font-weight: 780; margin-right: auto; letter-spacing: -.04em }
+.brand-mark { display: flex; position: relative; flex: none }
 .mark { width: 32px; height: 36px }
+.brand-mark .hat {
+  position: absolute;
+  width: 125%;
+  left: 0;
+  top: -40%;
+  clip-path: inset(3%);
+  transform: rotate(-8deg);
+  pointer-events: none;
+}
 .tone-0 { --tone: #91dafa }
 .tone-1 { --tone: #ff9a79 }
 .tone-2 { --tone: #a4e4ae }
@@ -200,7 +210,7 @@ dd { font-weight: bold; text-align: right; margin: 0 }
   .mast-inner { height: 60px; gap: 3px }
   .mast-inner>button { padding: 8px; min-width: 40px; font-size: 18px }
   .mast-inner>button>span:not(.material-symbols-rounded) { display: none }
-  .brand { font-size: 18px; gap: 5px }
+  .brand { font-size: 18px; gap: 8px }
   .mark { width: 26px; height: 28px }
   .hero { border-radius: 12px }
   .hero-text { width: 100%; padding: 18px }

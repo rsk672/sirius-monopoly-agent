@@ -1,6 +1,6 @@
 import type { Action, Game, Player, TableProps, TradeAction } from './types';
 import { useState } from 'react';
-import { money } from './ui';
+import { money, playerLabel, DialogTitle } from './ui';
 
 function tradeDirection(game: Game) {
   const deal = game.trade!;
@@ -26,7 +26,7 @@ export function TradeForm({catalog,game,action,initialLot,onSubmit}: Pick<TableP
   const max=buyerCash-(pledged?tile.interest:0);
   const min=counter?game.trade!.price+1:1;
   if (actor!==0 || !actions.includes(mode)) return <>
-    <h2>Сделка</h2><p>{game.phase!=='roll' || actor!==0?'Предложить сделку можно перед своим броском.':game.trade_count>=catalog.trade_limit?'Лимит предложений на этот ход исчерпан.':'Нет доступных объектов для сделки. Участки застроенного района нельзя передавать.'}</p>
+    <DialogTitle>Сделка</DialogTitle><p>{game.phase!=='roll' || actor!==0?'Предложить сделку можно перед своим броском.':game.trade_count>=catalog.trade_limit?'Лимит предложений на этот ход исчерпан.':'Нет доступных объектов для сделки. Участки застроенного района нельзя передавать.'}</p>
   </>;
   function submit(e:React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -37,9 +37,9 @@ export function TradeForm({catalog,game,action,initialLot,onSubmit}: Pick<TableP
     else onSubmit({type:mode,lot,price});
   }
   return <>
-    <h2>{building?'Построить':counter?'Встречная цена · Вы продаёте':buying?'Вы покупаете':'Вы продаёте'}</h2>
+    <DialogTitle>{building?'Построить':counter?'Встречная цена · Вы продаёте':buying?'Вы покупаете':'Вы продаёте'}</DialogTitle>
     {!building && !counter && <small>Осталось предложений на этот ход — {catalog.trade_limit-game.trade_count} из {catalog.trade_limit}</small>}
-    {counter && <p>{tile.name} · {game.players[game.trade!.from].name} предлагает {money(game.trade!.price)}</p>}
+    {counter && <p>{tile.name} · {playerLabel(game.players[game.trade!.from])} предлагает {money(game.trade!.price)}</p>}
     {!building && !counter && <div className="tools">{(['offer','sell'] as const).map(m=>
       <button key={m} aria-pressed={m===mode} className={m===mode?'primary':'light'} disabled={!actions.includes(m)}
         onClick={()=>{
@@ -49,7 +49,7 @@ export function TradeForm({catalog,game,action,initialLot,onSubmit}: Pick<TableP
         }}>{m==='offer'?'Купить':'Продать'}</button>)}</div>}
     <form onSubmit={submit}>
       {!building && !counter && <label>Соперник<select value={partner} onChange={e=>setPartner(+e.target.value)}>
-        {partners.map(p=><option key={p.id} value={p.id}>{p.name} · {money(p.cash)}</option>)}
+        {partners.map(p=><option key={p.id} value={p.id}>{playerLabel(p)} · {money(p.cash)}</option>)}
       </select></label>}
       {!counter && <label>Объект<select value={lot} onChange={e=>select(+e.target.value)}>
         {lots.map(i=><option key={i} value={i}>{catalog.board[i].name}{game.mortgaged[i]?' · в залоге':''}</option>)}
@@ -153,7 +153,7 @@ export default function TurnPanel({catalog,game,busy,onAction,onModal}: TablePro
     const buyer=game.players[trade.from], seller=game.players[trade.to];
     const partner=buyer.kind==='human' ? seller : buyer;
     info=catalog.board[trade.lot].name+' · '+money(trade.price);
-    if (buyer.kind==='human' || seller.kind==='human') info+=' · '+partner.name;
+    if (buyer.kind==='human' || seller.kind==='human') info+=' · '+playerLabel(partner);
     if (trade.countered && game.active===buyer.id) info+=' · встречная цена';
   }
   if(trade && game.mortgaged[trade.lot]) info+=' · в залоге, покупатель платит банку от '+money(catalog.board[trade.lot].interest);

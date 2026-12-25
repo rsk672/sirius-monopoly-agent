@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { FatherFrost } from './Winter';
 import { strategies } from './strategies';
-import type { AgentOptions, MemoryMode, Modal } from './types';
+import type { AgentOptions, MemoryMode, Modal, Player } from './types';
 
 const formatter = new Intl.NumberFormat('ru-RU');
 export const money = (n: number) => formatter.format(n) + '\u00a0$';
@@ -16,8 +16,27 @@ export function readAgentOptions(form: FormData, index: number): AgentOptions {
   const mode = form.get('memory' + index) as MemoryMode;
   const style = String(form.get('style' + index) ?? '').trim();
   // Отсутствие style оставляет LLM_STYLE сервера, пустая строка отключает его.
-  const inherit = form.get('preset' + index) === 'server' && !style;
-  return { memory_mode: mode, style: inherit ? undefined : style };
+  const preset = String(form.get('preset' + index) ?? 'server');
+  const inherit = preset === 'server' && !style;
+  return { memory_mode: mode, style: inherit ? undefined : style, preset };
+}
+
+function strategyLabel(player: Player) {
+  if (player.replacement) return 'Теперь играет ' + player.replacement;
+  if (!player.preset || player.preset === 'server') return player.bot_name;
+  const preset = player.preset === 'custom' ? 'Свой текст'
+    : strategies.find(s => s.id === player.preset)?.label;
+  return [player.bot_name, preset].filter(Boolean).join(' · ');
+}
+
+export function StrategyLabel({ player }: { player: Player }) {
+  const label = strategyLabel(player);
+  return label ? <small className="strategy-label">{label}</small> : null;
+}
+
+export function playerLabel(player: Player) {
+  const strategy = strategyLabel(player);
+  return strategy ? player.name + ' · ' + strategy : player.name;
 }
 
 export function AgentSettings({ index }: { index: number }) {
@@ -71,6 +90,24 @@ function outside(event: React.MouseEvent<HTMLDialogElement>) {
   );
 }
 
+const CloseDialog = createContext<() => void>(() => {});
+
+export function DialogTitle({children, stripe, kind}: {
+  children: React.ReactNode;
+  stripe?: string;
+  kind?: Modal['kind'];
+}) {
+  const close = useContext(CloseDialog);
+  const label = kind === 'rules' ? 'Закрыть правила' : kind === 'settings' ? 'Закрыть настройки' : 'Закрыть';
+  return <header className="dialog-heading" style={stripe ? {borderTop:'10px solid '+stripe} : undefined}>
+    {kind === 'rules' && <FatherFrost />}
+    <h2 id="dialog-title">{children}</h2>
+    <button type="button" className="light icon-button" onClick={close} aria-label={label}>
+      <span className="close-label">Закрыть</span><Icon name="close" />
+    </button>
+  </header>;
+}
+
 export function Dialog({ onClose, children, kind }: {
   onClose: () => void;
   children: React.ReactNode;
@@ -89,8 +126,8 @@ export function Dialog({ onClose, children, kind }: {
     <dialog
       ref={ref}
       className={kind === 'rules' ? 'rulebook' : undefined}
-      aria-label={title ?? 'Подробности'}
-      onPointerDown={event => { startedOutside.current = !!title && outside(event); }}
+      aria-labelledby="dialog-title"
+      onPointerDown={event => { startedOutside.current = outside(event); }}
       onClick={event => {
         if (startedOutside.current && outside(event)) onClose();
         startedOutside.current = false;
@@ -100,20 +137,10 @@ export function Dialog({ onClose, children, kind }: {
         onClose();
       }}
     >
-      {title && <header className="dialog-heading">
-        {kind === 'rules' && <FatherFrost />}
-        <h2>{title}</h2>
-        <button type="button" className="light icon-button" onClick={onClose} aria-label={kind === 'rules' ? 'Закрыть правила' : 'Закрыть настройки'}>
-          <span className="close-label">Закрыть</span><Icon name="close" />
-        </button>
-      </header>}
-      {children}
-      {!title && <form method="dialog" onSubmit={event => {
-        event.preventDefault();
-        onClose();
-      }}>
-        <button className="primary">{kind === 'restart' ? 'Продолжить игру' : 'Закрыть'}</button>
-      </form>}
+      <CloseDialog.Provider value={onClose}>
+        {title && <DialogTitle kind={kind}>{title}</DialogTitle>}
+        {children}
+      </CloseDialog.Provider>
     </dialog>
   );
 }

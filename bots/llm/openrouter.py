@@ -6,6 +6,9 @@ from contextlib import contextmanager
 from bots.llm.diagnostics import ModelError, api_error, log, network_error, safe_text, timeout_error
 
 
+request_allowed = None  # The public demo supplies a shared budget.
+
+
 @contextmanager
 def open_client(settings):
     """Один клиент на решение, включая повтор или вызов инструментов."""
@@ -131,6 +134,8 @@ def chat(client, messages, settings, queries, report, *, response_schema):
         "type": "json_schema",
         "json_schema": {"name": "game_decision", "strict": True, "schema": response_schema},
     }
+    if request_allowed is not None and not request_allowed():
+        raise ModelError("Лимит запросов исчерпан.")
     report["requests"] += 1
     entry = dict(request=report["requests"], tools_enabled=bool(queries), effort=effort,
                  format="json_schema", provider_summary=None)

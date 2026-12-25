@@ -38,9 +38,9 @@ function savedSound() {
   }
 }
 
-export default function App({ catalog }: {catalog:Catalog}) {
+export default function App({ catalog, savedGame }: {catalog:Catalog; savedGame:Game|null}) {
   const [purchase, setPurchase] = useState(0);
-  const [game, setGame] = useState<Game|null>(null);
+  const [game, setGame] = useState<Game|null>(savedGame);
   const [modal, setModal] = useState<Modal|null>(null);
   const [busy, setBusy] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -99,6 +99,7 @@ export default function App({ catalog }: {catalog:Catalog}) {
   }
 
   function restart() {
+    try { sessionStorage.removeItem('sirius.game'); } catch { /* Хранилище отключено. */ }
     setGame(null);
     setModal(null);
     setPaused(false);
@@ -117,6 +118,9 @@ export default function App({ catalog }: {catalog:Catalog}) {
       if (game && next.game_id === game.game_id && next.version > game.version) {
         if (next.last_action === 'accept') setCelebration(value => value + 1);
         if (theme === 'newyear' && path === 'action' && next.last_action === 'buy') setPurchase(value => value + 1);
+      }
+      if (path === 'new') {
+        try { sessionStorage.setItem('sirius.game', next.game_id); } catch { /* Хранилище отключено. */ }
       }
       setGame(next);
       setPaused(false);

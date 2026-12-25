@@ -35,6 +35,10 @@
   background: var(--bg) radial-gradient(circle at 50% 0, #2d554a, var(--bg) 55vw);
   background-repeat: no-repeat;
 }
+body {
+  box-sizing: border-box;
+  min-height: 100svh;
+}
 [data-theme=newyear] .mast-inner button,
 [data-theme=newyear] .light { background: #2f584d }
 [data-theme=newyear] .primary { box-shadow: 0 3px #94792f }

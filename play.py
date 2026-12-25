@@ -5,7 +5,7 @@ from secrets import randbits
 from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import strftime
 from uuid import uuid4
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,6 +29,8 @@ BUILD_HINT = (
     "cd frontend\npnpm install --frozen-lockfile\npnpm build\n\nЗатем обновите страницу."
 )
 FILES = {
+    "/video": (ROOT / "video-qr.html", "text/html; charset=utf-8"),
+    "/vendor/qr-code.js": (ROOT / "vendor/qr-code.js", "text/javascript; charset=utf-8"),
     "/": (WEB / "index.html", "text/html; charset=utf-8"),
     "/arena.js": (WEB / "arena.js", "text/javascript"),
     "/arena.css": (WEB / "arena.css", "text/css"),
@@ -83,6 +85,9 @@ class GameSession:
 sessions = OrderedDict()
 sessions_lock = Lock()
 MAX_SESSIONS = 100
+PUBLIC_DEMO = False
+# Reserve worker threads for ordinary moves even if the API is slow.
+model_slots = BoundedSemaphore(16)
 
 
 def table(session):
@@ -180,6 +185,8 @@ def new_session(body):
 
     def log_event(entry):
         session.analytics.collect_log(entry)
+        if PUBLIC_DEMO:
+            return
         if isinstance(entry, EndLog):
             announce_end(game, entry)
         elif entry.category == "move":
@@ -233,7 +240,22 @@ def handle_api(path, body):
                 actor.strategy = BOTS["experienced"]["bot_class"]()
                 session.replacements.add(actor.id)
             try:
-                action = bot_step(game)
+                if PUBLIC_DEMO and isinstance(getattr(actor, "strategy", None), LLMBot):
+                    # An API error or an exhausted allowance must not freeze the game.
+                    acquired = model_slots.acquire(timeout=0.25)
+                    try:
+                        if not acquired:
+                            raise ValueError("Все места ИИ заняты.")
+                        action = bot_step(game)
+                    except (ValueError, TypeError, RuntimeError, KeyError, AttributeError, IndexError):
+                        actor.strategy = BOTS["experienced"]["bot_class"]()
+                        session.replacements.add(actor.id)
+                        action = bot_step(game)
+                    finally:
+                        if acquired:
+                            model_slots.release()
+                else:
+                    action = bot_step(game)
             except ValueError:
                 session.agent_failed = isinstance(getattr(actor, "strategy", None), LLMBot)
                 raise
@@ -259,17 +281,27 @@ def handle_api(path, body):
 
 def handle_web_api(path, body):
     """С сайта разрешены только партии с человеком. Турниры запускаются локально."""
-    if path not in ("/api/new", "/api/action", "/api/advance"):
-        raise ValueError("Неизвестный запрос.")
     if not isinstance(body, dict):
         raise ValueError("Неверный формат запроса.")
+    if path == "/api/resume":
+        with sessions_lock:
+            session = sessions.get(body["game_id"])
+        if session is None:
+            raise ValueError("Партия завершена. Начните новую игру.")
+        with session.lock:
+            return web_snapshot(table(session))
+    if path not in ("/api/new", "/api/action", "/api/advance"):
+        raise ValueError("Неизвестный запрос.")
     if path == "/api/new":
         if body.keys() - {"bots", "llm_options", "player_names"}:
             raise ValueError("Проверьте настройки партии.")
         bots = body.get("bots")
         if isinstance(bots, list) and "llm" in bots and not llm_available():
             raise ValueError("ИИ-агент сейчас недоступен. Выберите другого соперника.")
-    state = handle_api(path, body)
+    return web_snapshot(handle_api(path, body))
+
+
+def web_snapshot(state):
     state.pop("seed", None)
     state["events"] = [e for e in state["events"] if e["kind"] != "reserve"]
     return state

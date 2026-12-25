@@ -1,20 +1,23 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="newyear">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#101322" />
+  <meta name="theme-color" content="#19372f" />
   <script>
     try {
-      if (localStorage.getItem('monopoly.theme') === 'light') {
-        document.documentElement.dataset.theme = 'light';
-        document.querySelector('meta[name="theme-color"]').content = '#f5f6fb';
+      const theme = sessionStorage.getItem('monopoly.theme');
+      if (theme === 'light' || theme === 'dark') {
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content =
+          theme === 'light' ? '#f4f6fb' : '#171a25';
       }
     } catch {}
   </script>
   <link rel="stylesheet" href="/theme.css" />
-  <title>Монополия · Игровая арена</title>
-  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/material-symbols.css" />
+  <title>Монополия</title>
+  <link rel="icon" href="/dice.png" />
 </head>
 <body>
   <div id="app"></div>

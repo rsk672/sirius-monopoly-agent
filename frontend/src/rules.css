@@ -15,7 +15,7 @@ dialog.rulebook {
 }
 .rulebook .dialog-heading {
   grid-column: 1 / -1;
-  padding: 18px 26px;
+  padding: 18px;
   border-bottom: 1px solid var(--line);
 }
 .dialog-heading {
@@ -25,8 +25,8 @@ dialog.rulebook {
   gap: 12px;
 }
 .dialog-heading h2 { margin: 0; padding: 0; font-size: clamp(19px, 3vw, 26px); }
-.dialog-heading button { display: flex; align-items: center; gap: 10px; font-size: 14px; }
-.dialog-heading b { font-size: 23px; line-height: 1; }
+.dialog-heading button { display: flex; align-items: center; gap: 10px; font-size: 14px; padding: 10px 10px 10px 18px; }
+.dialog-heading .material-symbols-rounded { font-size: 22px; }
 .rulebook nav, .rule-text { overflow: auto; overscroll-behavior: contain; }
 .rulebook nav {
   padding: 16px 10px;
@@ -46,7 +46,7 @@ dialog.rulebook {
 }
 .rulebook nav button span { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--lime); }
 .rulebook nav button:hover { background: var(--paper); }
-.rulebook nav [aria-current] { color: var(--lime); background: var(--tint); box-shadow: inset 3px 0 var(--lime); }
+.rulebook nav [aria-current] { color: var(--lime); background: var(--tint); }
 .rulebook nav select { display: none; }
 .rule-text {
   position: relative;
@@ -67,9 +67,9 @@ dialog.rulebook {
 .rule-text th { text-align: left; padding-left: 10px; }
 @media (max-width: 760px), (max-height: 580px) {
   .rulebook[open] { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
-  .rulebook .dialog-heading { padding: 10px 16px; }
-  .dialog-heading button { padding: 9px 11px; }
-  .dialog-heading button span, .rulebook nav button { display: none; }
+  .rulebook .dialog-heading { padding: 12px; }
+  .dialog-heading button { padding: 9px; }
+  .dialog-heading button .close-label, .rulebook nav button { display: none; }
   .rulebook nav { border: none; padding: 8px 14px; }
   .rulebook nav select { display: block; margin: 0; font-size: 16px; }
   .rule-text { padding-inline: 16px; font-size: 15px; }

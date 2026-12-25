@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 from bots.base import Bot
+from bots.arena.bot import ArenaBot
 from bots.simple_bot import SimpleBot
 from bots.trading_bot import TradingBot
 from bots.build_bot import BuildBot
@@ -27,6 +28,7 @@ register_bot("random", "Случайный бот", RandomBot)
 register_bot("experienced", "Опытный бот", ExperiencedBot)
 register_bot("math", "Математический бот", MathBot)
 register_bot("hunter", "Охотник", HunterBot)
+register_bot("arena", "Обученный бот", ArenaBot)
 register_bot("llm", "ИИ-агент (LLM)", LLMBot)
 
 

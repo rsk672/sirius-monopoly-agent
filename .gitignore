@@ -12,3 +12,4 @@ tournaments/
 **/decisions.jsonl
 **/failed_decisions.jsonl
 .venv/
+/runs/

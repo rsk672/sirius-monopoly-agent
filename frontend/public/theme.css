@@ -24,20 +24,20 @@
   --on-primary: white;
 }
 :root[data-theme=newyear] {
-  --bg: #0c1713;
-  --paper: #15231e;
-  --field: #1b2b26;
-  --line: #2e453d;
-  --ink: #f3efe4;
-  --muted: #b7c5bd;
-  --lime: #efd16f;
+  --bg: #19372f;
+  --paper: #20423a;
+  --field: #284e44;
+  --line: #4a7064;
+  --ink: #fff9ee;
+  --muted: #cee1d8;
+  --lime: #f9d87c;
   --on-primary: #2b220e;
-  background: radial-gradient(circle at 50% 0, #1b352c, var(--bg) 55%) fixed;
+  background: var(--bg) radial-gradient(circle at 50% 0, #2d554a, var(--bg) 55%);
 }
 [data-theme=newyear] .mast-inner button,
-[data-theme=newyear] .light { background: #20342d }
+[data-theme=newyear] .light { background: #2f584d }
 [data-theme=newyear] .primary { box-shadow: 0 3px #94792f }
-[data-theme=newyear] dialog::backdrop { background: #040907cc }
+[data-theme=newyear] dialog::backdrop { background: #091d18b8 }
 * { box-sizing: border-box }
 body, h1, h2, h3, p { margin: 0 }
 body { padding-bottom: max(20px, env(safe-area-inset-bottom)); -webkit-text-size-adjust: 100% }

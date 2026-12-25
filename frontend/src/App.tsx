@@ -69,7 +69,7 @@ export default function App({ catalog }: {catalog:Catalog}) {
     setPurchase(0);
     setTheme(value);
     document.documentElement.dataset.theme = value;
-    const color = value === 'light' ? '#f4f6fb' : value === 'newyear' ? '#0c1713' : '#171a25';
+    const color = value === 'light' ? '#f4f6fb' : value === 'newyear' ? '#19372f' : '#171a25';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
     try {
       sessionStorage.setItem('monopoly.theme', value);

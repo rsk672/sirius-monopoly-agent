@@ -1,7 +1,7 @@
 """Ситуационные инструменты. Получают снимок, а не изменяемый объект Game."""
 
 from engine import BOARD, GROUPS, STATIONS, UTILITIES
-from bots.llm.economy import can_resell, network_change, network_income, offer_scenarios, street_growth
+from bots.llm.economy import can_resell, network_change, network_income, offer_scenarios, street_growth, trade_balance
 from bots.llm.market import analyze_market, get_opponent_profile, past_interest
 from bots.llm.state import first_house_budget, resolve
 
@@ -204,11 +204,8 @@ def evaluate_trade(s, options, history, price, lot=None):
 def _trade_effects(s, options, history, lot, price, buyer, seller):
     me = s["me"]
     t = BOARD[lot]
-    interest = t.interest if s["mortgaged"][lot] else 0
-    book = t.price - (t.mortgage + interest if s["mortgaged"][lot] else 0)
-    # Основной сценарий для заложенного участка — оставить залог и уплатить проценты.
-    buyer_cash = s["players"][buyer]["cash"] - price - interest
-    seller_cash = s["players"][seller]["cash"] + price
+    balance = trade_balance(s, lot, price, buyer, seller)
+    buyer_cash = balance["buyer_cash"]
     complete = _completes(s, buyer, lot)
     can_build = (complete and t.kind == "lot" and buyer_cash >= t.build
                  and s["stock"]["houses"] > 0 and not any(s["mortgaged"][j] for j in _group(lot)))
@@ -220,11 +217,10 @@ def _trade_effects(s, options, history, lot, price, buyer, seller):
     result = dict(
         lot=lot, nominal=t.price, price=price, buyer=buyer, seller=seller,
         my_role="buyer" if me == buyer else "seller",
-        buyer_cash=buyer_cash, seller_cash=seller_cash, mortgage_interest=interest,
-        buyer_capital_delta=book - price - interest, seller_capital_delta=price - book,
+        **balance,
         buyer_completes_set=complete, seller_loses_set=_completes(s, seller, lot),
         buyer_can_build_in_group=can_build, recent_prices=offers[-2:],
-        next_roll_without_cards=_risk(after, buyer_cash if buyer == me else seller_cash),
+        next_roll_without_cards=_risk(after, buyer_cash if buyer == me else balance["seller_cash"]),
     )
     result["buyer_gap_vs_reject"] = offer_scenarios(
         s, lot, buyer, result["buyer_capital_delta"], result["seller_capital_delta"])

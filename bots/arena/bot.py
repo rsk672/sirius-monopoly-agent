@@ -101,7 +101,7 @@ class ArenaBot:
         if key != self.auction_key:
             self.auction_key = key
             self.max_price = self.purchase(g, p.id, j) * self.par("bid")
-        amount = a["bid"] + 1
+        amount = a["bid"] + 10
         if amount <= p.cash and self.spend(p.cash, amount) <= self.max_price:
             return {"type": "bid", "amount": amount}
         return {"type": "pass"}

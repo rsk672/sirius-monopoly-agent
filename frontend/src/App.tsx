@@ -6,7 +6,7 @@ import Results from './Results';
 import Table, { Assets } from './Table';
 import { TradeForm } from './TurnPanel';
 import { TileDetails } from './Board';
-import { Dialog, Icon } from './ui';
+import { Dialog, Icon, DialogTitle } from './ui';
 import Rules from './Rules';
 import Snow, { PurchaseSnow } from './Snow';
 import Fireworks from './Fireworks';
@@ -115,7 +115,9 @@ export default function App({ catalog }: {catalog:Catalog}) {
       const next = await api(path, body);
       if (next.stats || path === 'new') window.scrollTo(0, 0);
       if (game && next.game_id === game.game_id && next.version > game.version) {
-        if (next.last_action === 'accept') setCelebration(value => value + 1);
+        // Последним на торгах может спасовать соперник. Победу определяет новый владелец.
+        const wonAuction = game.auction && !next.auction && next.owners[game.auction.lot] === 0;
+        if (wonAuction || next.last_action === 'accept') setCelebration(value => value + 1);
         if (theme === 'newyear' && path === 'action' && next.last_action === 'buy') setPurchase(value => value + 1);
       }
       setGame(next);
@@ -152,7 +154,7 @@ export default function App({ catalog }: {catalog:Catalog}) {
   return (
     <>
       {theme === 'newyear' && <Snow />}
-      {celebration > 0 && <Fireworks key={'deal-' + celebration} sound={theme === 'newyear' && sound} />}
+      {celebration > 0 && <Fireworks key={celebration} sound={theme === 'newyear' && sound} />}
       {purchase > 0 && <PurchaseSnow key={'buy-' + purchase} />}
       <header className="mast">
         <div className="shell mast-inner">
@@ -189,13 +191,13 @@ export default function App({ catalog }: {catalog:Catalog}) {
           <Table catalog={catalog} game={game} busy={busy}
             onAction={sendAction} onModal={setModal} />
         ) : (
-          <Setup catalog={catalog} busy={busy} onStart={options => request('new', options)} />
+          <Setup catalog={catalog} busy={busy} theme={theme} onStart={options => request('new', options)} />
         )}
       </main>
       {modal && (
         <Dialog key={modal.kind} kind={modal.kind} onClose={() => setModal(null)}>
           {modal.kind === 'restart' && <>
-            <h2>Начать новую игру?</h2>
+            <DialogTitle>Начать новую игру?</DialogTitle>
             <p>Вернуться к текущей партии будет нельзя.</p>
             <button className="light" onClick={restart}>Завершить партию</button>
           </>}
@@ -224,7 +226,7 @@ export default function App({ catalog }: {catalog:Catalog}) {
             </label>
           </>}
           {modal.kind === 'rules' && <Rules catalog={catalog} />}
-          {modal.kind === 'error' && <p role="alert">{modal.text}</p>}
+          {modal.kind === 'error' && <><DialogTitle>Ошибка</DialogTitle><p role="alert">{modal.text}</p></>}
           {game && modal.kind === "assets" && <Assets owner={modal.owner} catalog={catalog} game={game}
             onModal={setModal} onAction={sendAction} busy={busy} />}
           {game && modal.kind === 'tile' && <TileDetails catalog={catalog} game={game} index={modal.index}

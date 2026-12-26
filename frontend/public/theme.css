@@ -68,7 +68,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .88 }
 select { cursor: pointer; text-overflow: ellipsis; padding-right: 8px; }
 label { font-size: 14px; font-weight: 600 }
 label :is(select, input, textarea) { margin-top: 6px }
-textarea { resize: vertical; padding: 14px }
+textarea { resize: vertical; padding: 14px; line-height: 1.35 }
 small { color: var(--muted) }
 .primary, .light, .rules {
   font-weight: 650;
@@ -129,9 +129,10 @@ small { color: var(--muted) }
   z-index: -1;
   inset: 0 0 0 auto;
   width: 59%;
-  background: url(/town.svg) center / cover;
+  background: center / cover no-repeat;
   mask-image: linear-gradient(90deg, transparent, black 28%);
 }
+.hero-art .sky { height: 100% }
 [data-theme=light] .hero-art { background-image: url(/moscow-day.svg) }
 .hero-text { padding: clamp(24px, 3.2vw, 46px); width: 52% }
 .hero h1 { font: 700 clamp(46px, 5.6vw, 80px)/1 Georgia, serif; letter-spacing: -.04em }
@@ -158,11 +159,9 @@ small { color: var(--muted) }
   margin-bottom: 30px;
 }
 .seat [name=name] { background: none; border-color: var(--field); }
-.bot-info { grid-column: 2 / 4; }
 .seat-name { font-size: 17px }
 .seat p, .launch p { font-size: 15px; color: var(--muted) }
-.bot-info summary { width: fit-content; color: var(--lime); cursor: pointer; font-size: 14px; padding: 4px 0 }
-.bot-info input { margin-top: 6px }
+.bot-info { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere }
 .agent-settings { grid-column: 2/4; display: grid; grid-template-columns: 1fr 1fr; gap: 14px }
 .agent-settings label { min-width: 0 }
 .agent-settings label:last-child { grid-column: 1/-1 }
@@ -178,7 +177,8 @@ dialog {
   color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 16px;
-  padding: clamp(16px, 3vw, 26px);
+  --dialog-pad: clamp(16px, 3vw, 26px);
+  padding: 0 var(--dialog-pad) var(--dialog-pad);
   overflow-wrap: anywhere;
   --dialog-gap: 14px;
 }
@@ -189,6 +189,17 @@ dialog:not(.rulebook)[open], dialog:not(.rulebook) form {
   gap: var(--dialog-gap);
 }
 dialog:not(.rulebook) > * { flex: none }
+dialog:not(.rulebook) .dialog-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-inline: calc(-1 * var(--dialog-pad));
+  padding: 14px var(--dialog-pad);
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.dialog-heading h2 { min-width: 0; line-height: 1.18 }
+.dialog-heading button { flex-shrink: 0 }
 dialog form button { width: 100% }
 dialog .tools { margin: 0 }
 dl { display: grid; grid-template-columns: 1fr auto; gap: 7px; font-size: 15px; margin: 0 }
@@ -242,7 +253,7 @@ dd { font-weight: bold; text-align: right; margin: 0 }
   .opponents button { font-size: 14px }
   .launch { flex-direction: column; padding-top: 14px }
   .launch .primary { width: 100% }
-  .agent-settings { grid-column: 1; grid-template-columns: 100% }
+  .agent-settings { grid-template-columns: 100% }
   .compare { display: block; text-align: left; margin-top: 16px }
   .scores { font-size: 14px; margin: 14px 0 }
   .scores .other { display: none }
@@ -250,6 +261,6 @@ dd { font-weight: bold; text-align: right; margin: 0 }
   .scores thead .token { display: none }
   .scores th, .scores td { padding: 9px 7px }
   .scores tr > :first-child { min-width: 103px; max-width: 37vw }
-  .seat :is(select, .bot-info, .agent-settings) { grid-column: 1 / 3; }
+  .seat > :is(select, .bot-info, .agent-settings) { grid-column: 1 / -1 }
 }
 .retry { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px }

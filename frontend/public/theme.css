@@ -39,7 +39,7 @@ body {
   box-sizing: border-box;
   min-height: 100svh;
 }
-[data-theme=newyear] .mast-inner button,
+[data-theme=newyear] .mast-inner .icon-button,
 [data-theme=newyear] .light { background: #2f584d }
 [data-theme=newyear] .primary { box-shadow: 0 3px #94792f }
 [data-theme=newyear] dialog::backdrop { background: #091d18b8 }
@@ -86,8 +86,8 @@ small { color: var(--muted) }
   gap: 10px;
 }
 .mast-inner { height: 74px; gap: 8px }
-.mast-inner>button { font-size: 15px; background: transparent; padding-inline: 12px }
-.mast-inner>button:hover, .mast-inner .new-game { background: var(--field) }
+.mast-inner>.icon-button { font-size: 15px; background: transparent; padding-inline: 12px }
+.mast-inner>.icon-button:hover, .mast-inner .new-game { background: var(--field) }
 .brand { font-size: 22px; font-weight: 780; margin-right: auto; letter-spacing: -.04em; user-select: none; }
 .brand-mark { display: flex; position: relative; flex: none }
 .mark { width: 32px; height: 36px }
@@ -232,8 +232,8 @@ dd { font-weight: bold; text-align: right; margin: 0 }
 @media (max-width: 760px) {
   .shell { width: calc(100% - 24px) }
   .mast-inner { height: 60px; }
-  .mast-inner>button { padding: 8px; min-width: 40px; font-size: 18px }
-  .mast-inner>button>span:not(.material-symbols-rounded) { display: none }
+  .mast-inner>.icon-button { padding: 8px; min-width: 40px; font-size: 18px }
+  .mast-inner>.icon-button>span:not(.material-symbols-rounded) { display: none }
   .brand { font-size: 18px; gap: 8px }
   .mark { width: 26px; height: 28px }
   .hero { border-radius: 12px }

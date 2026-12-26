@@ -1,5 +1,5 @@
 import type { Action, Catalog, Game, Modal, Requests } from './types';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import Setup from './Setup';
 import Results from './Results';
@@ -42,6 +42,7 @@ export default function App({ catalog }: {catalog:Catalog}) {
   const [purchase, setPurchase] = useState(0);
   const [game, setGame] = useState<Game|null>(null);
   const [modal, setModal] = useState<Modal|null>(null);
+  const generation = useRef(0);
   const [busy, setBusy] = useState(false);
   const [paused, setPaused] = useState(false);
   const [celebration, setCelebration] = useState(0);
@@ -100,6 +101,9 @@ export default function App({ catalog }: {catalog:Catalog}) {
 
   function restart() {
     setGame(null);
+    // Ответ на ход в прошлой партии может прийти уже после выхода на главную.
+    generation.current++;
+    setBusy(false);
     setModal(null);
     setPaused(false);
     setPurchase(0);
@@ -109,10 +113,12 @@ export default function App({ catalog }: {catalog:Catalog}) {
 
   async function request<P extends keyof Requests>(path:P, body:Requests[P]) {
     if (busy) return;
+    const current = generation.current;
     setBusy(true);
     setModal(null);
     try {
       const next = await api(path, body);
+      if (current !== generation.current) return;
       if (next.stats || path === 'new') window.scrollTo(0, 0);
       if (game && next.game_id === game.game_id && next.version > game.version) {
         // Последним на торгах может спасовать соперник. Победу определяет новый владелец.
@@ -123,13 +129,14 @@ export default function App({ catalog }: {catalog:Catalog}) {
       setGame(next);
       setPaused(false);
     } catch (error) {
+      if (current !== generation.current) return;
       if (path === 'advance') {
         setPaused(true);
         window.scrollTo(0, 0);
       }
       setModal({ kind: 'error', text: error instanceof Error ? error.message : String(error) });
     } finally {
-      setBusy(false);
+      if (current === generation.current) setBusy(false);
     }
   }
 
@@ -158,13 +165,13 @@ export default function App({ catalog }: {catalog:Catalog}) {
       {purchase > 0 && <PurchaseSnow key={'buy-' + purchase} />}
       <header className="mast">
         <div className="shell mast-inner">
-          <div className="brand">
+          <button type="button" className="brand" aria-label="Монополия — на главную" onClick={restart}>
             <span className="brand-mark">
               <img className="mark" src="/dice.svg" alt="" />
               {theme === 'newyear' && <img className="hat" src={hat} alt="" />}
             </span>
             Монополия
-          </div>
+          </button>
           <button className="rules compact icon-button" aria-label="Правила" title="Правила" onClick={() => setModal({ kind: 'rules' })}><Icon name="menu_book" /><span>Правила</span></button>
           <button className="light settings compact icon-button" aria-label="Настройки" title="Настройки" onClick={() => setModal({ kind: 'settings' })}>
             <Icon name="settings" /><span>Настройки</span>
@@ -179,7 +186,7 @@ export default function App({ catalog }: {catalog:Catalog}) {
           <section className="retry" role="status">
             <p>Ход бота не завершён.</p>
             <button className="primary" disabled={busy} onClick={() => step()}>Повторить ход</button>
-            {game.players[game.view.actor].llm &&
+            {!catalog.guest && game.players[game.view.actor].llm &&
               <button className="light" disabled={busy} onClick={() => step(true)}>
                 Заменить агента опытным ботом до конца партии
               </button>}

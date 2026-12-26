@@ -22,7 +22,7 @@ export function readAgentOptions(form: FormData, index: number): AgentOptions {
 }
 
 function strategyLabel(player: Player) {
-  if (player.replacement) return 'Теперь играет ' + player.replacement;
+  if (player.replacement) return;
   if (!player.preset || player.preset === 'server') return player.bot_name;
   const preset = player.preset === 'custom' ? 'Свой текст'
     : strategies.find(s => s.id === player.preset)?.label;

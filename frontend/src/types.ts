@@ -20,6 +20,7 @@ export type Catalog = {
   initial: number;
   trade_limit: number;
   llm_available: boolean;
+  guest?: boolean;
   bots: Record<string, string>;
 };
 

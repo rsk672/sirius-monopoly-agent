@@ -171,6 +171,8 @@ def new_session(body):
         if not isinstance(code, str) or code not in BOTS:
             raise ValueError("Выберите бота из списка.")
         custom_name = player_name(seat)
+        if PUBLIC_DEMO and code == "llm" and not custom_name:
+            custom_name = "Агент"
         name = custom_name or BOTS[code]["name"]
         bot_labels[seat] = {}
         if custom_name and custom_name != BOTS[code]["name"]:

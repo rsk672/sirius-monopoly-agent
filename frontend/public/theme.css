@@ -32,9 +32,14 @@
   --muted: #cee1d8;
   --lime: #f9d87c;
   --on-primary: #2b220e;
-  background: var(--bg) radial-gradient(circle at 50% 0, #2d554a, var(--bg) 55%);
+  background: var(--bg) radial-gradient(circle at 50% 0, #2d554a, var(--bg) 55vw);
+  background-repeat: no-repeat;
 }
-[data-theme=newyear] .mast-inner button,
+body {
+  box-sizing: border-box;
+  min-height: 100svh;
+}
+[data-theme=newyear] .mast-inner .icon-button,
 [data-theme=newyear] .light { background: #2f584d }
 [data-theme=newyear] .primary { box-shadow: 0 3px #94792f }
 [data-theme=newyear] dialog::backdrop { background: #091d18b8 }
@@ -46,6 +51,7 @@ button, input, select, textarea { font: inherit; color: inherit; min-width: 0 }
 button { cursor: pointer; border: 0; background: none; padding: 0; touch-action: manipulation }
 button:disabled { opacity: .53; cursor: default }
 button:hover:not(:disabled) { filter: brightness(1.13) }
+[data-theme=light] button:hover:not(:disabled) { filter: brightness(0.95) }
 :focus-visible { outline: 3px solid #68b7ff; outline-offset: 2px }
 input, select, textarea {
   width: 100%;
@@ -55,14 +61,14 @@ input, select, textarea {
   padding: 10px 12px;
   border-radius: 8px;
   font-size: 16px;
-  line-height: 1.4;
+  line-height: 1;
   font-weight: 500;
 }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: .88 }
-select { cursor: pointer; text-overflow: ellipsis; padding-right: 8px }
+select { cursor: pointer; text-overflow: ellipsis; padding-right: 8px; }
 label { font-size: 14px; font-weight: 600 }
 label :is(select, input, textarea) { margin-top: 6px }
-textarea { resize: vertical }
+textarea { resize: vertical; padding: 14px; line-height: 1.35 }
 small { color: var(--muted) }
 .primary, .light, .rules {
   font-weight: 650;
@@ -80,9 +86,9 @@ small { color: var(--muted) }
   gap: 10px;
 }
 .mast-inner { height: 74px; gap: 8px }
-.mast-inner>button { font-size: 15px; background: transparent; padding-inline: 12px }
-.mast-inner>button:hover, .mast-inner .new-game { background: var(--field) }
-.brand { font-size: 22px; font-weight: 780; margin-right: auto; letter-spacing: -.04em }
+.mast-inner>.icon-button { font-size: 15px; background: transparent; padding-inline: 12px }
+.mast-inner>.icon-button:hover, .mast-inner .new-game { background: var(--field) }
+.brand { font-size: 22px; font-weight: 780; margin-right: auto; letter-spacing: -.04em; user-select: none; }
 .brand-mark { display: flex; position: relative; flex: none }
 .mark { width: 32px; height: 36px }
 .brand-mark .hat {
@@ -137,26 +143,29 @@ small { color: var(--muted) }
 .roster-head { justify-content: space-between; padding-bottom: 16px }
 .roster-head h2 { font-size: clamp(22px, 2.2vw, 30px); letter-spacing: -.03em }
 .opponents { background: var(--paper); padding: 4px; gap: 2px; border-radius: 10px }
-.opponents button { font-size: 15px; min-height: 36px; border-radius: 7px; padding: 6px 16px; color: var(--muted) }
-.opponents [aria-pressed=true] { color: var(--ink); background: var(--field); box-shadow: inset 0 0 0 1px var(--line); font-weight: 650 }
+.opponents button {
+  font-size: 15px;
+  min-height: 36px;
+  border-radius: 7px;
+  padding: 6px 10px;
+  color: var(--muted)
+}
+.opponents [aria-pressed=true] { color: var(--ink); background: var(--line); font-weight: 650 }
 .seat {
-  border-top: 1px solid var(--line);
   display: grid;
-  grid-template-columns: minmax(155px, .75fr) minmax(215px, 1.25fr) minmax(250px, 1.5fr);
+  grid-template-columns: 1.86em 0.75fr minmax(250px, 1.5fr);
   align-items: center;
   gap: 16px 3%;
-  padding: 17px 0;
+  margin-bottom: 30px;
 }
+.seat [name=name] { background: none; border-color: var(--field); }
 .seat-name { font-size: 17px }
 .seat p, .launch p { font-size: 15px; color: var(--muted) }
-.bot-info { min-width: 0; overflow-wrap: anywhere }
-.bot-info summary { width: fit-content; color: var(--lime); cursor: pointer; font-size: 14px; padding: 4px 0 }
-.bot-info details[open] .name-preview, .bot-info details:not([open]) .name-edit { display: none }
-.bot-info input { margin-top: 6px }
-.agent-settings { grid-column: 2/-1; display: grid; grid-template-columns: 1fr 1fr; gap: 14px }
+.bot-info { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere }
+.agent-settings { grid-column: 2/4; display: grid; grid-template-columns: 1fr 1fr; gap: 14px }
 .agent-settings label { min-width: 0 }
 .agent-settings label:last-child { grid-column: 1/-1 }
-.launch { justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 20px; gap: 18px }
+.launch { justify-content: flex-end; padding-top: 20px; gap: 18px }
 .launch .primary { padding: 15px 25px; font-size: 18px; gap: 16px }
 
 /* Окна */
@@ -222,9 +231,9 @@ dd { font-weight: bold; text-align: right; margin: 0 }
 
 @media (max-width: 760px) {
   .shell { width: calc(100% - 24px) }
-  .mast-inner { height: 60px; gap: 3px }
-  .mast-inner>button { padding: 8px; min-width: 40px; font-size: 18px }
-  .mast-inner>button>span:not(.material-symbols-rounded) { display: none }
+  .mast-inner { height: 60px; }
+  .mast-inner>.icon-button { padding: 8px; min-width: 40px; font-size: 18px }
+  .mast-inner>.icon-button>span:not(.material-symbols-rounded) { display: none }
   .brand { font-size: 18px; gap: 8px }
   .mark { width: 26px; height: 28px }
   .hero { border-radius: 12px }
@@ -235,16 +244,16 @@ dd { font-weight: bold; text-align: right; margin: 0 }
   .facts span { display: none }
   .hero-art { width: 65%; mask-image: linear-gradient(90deg, transparent, black 36%) }
   .lineup { margin-top: 18px }
-  .seat { grid-template-columns: 1fr; gap: 8px; padding: 14px 0 }
+  .seat { grid-template-columns: 1.86em 1fr; }
   .seat-name { font-size: 16px }
   .seat p { font-size: 14px }
   .seat:has(#human-name) p { display: none }
   .roster-head { flex-wrap: wrap; padding-bottom: 12px }
   .roster-head h2 { font-size: 19px }
-  .opponents button { padding: 6px 8px; font-size: 14px }
+  .opponents button { font-size: 14px }
   .launch { flex-direction: column; padding-top: 14px }
   .launch .primary { width: 100% }
-  .agent-settings { grid-column: 1; grid-template-columns: 100% }
+  .agent-settings { grid-template-columns: 100% }
   .compare { display: block; text-align: left; margin-top: 16px }
   .scores { font-size: 14px; margin: 14px 0 }
   .scores .other { display: none }
@@ -252,5 +261,6 @@ dd { font-weight: bold; text-align: right; margin: 0 }
   .scores thead .token { display: none }
   .scores th, .scores td { padding: 9px 7px }
   .scores tr > :first-child { min-width: 103px; max-width: 37vw }
+  .seat > :is(select, .bot-info, .agent-settings) { grid-column: 1 / -1 }
 }
 .retry { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px }

@@ -26,6 +26,15 @@ class TestArena(unittest.TestCase):
         with self.assertRaises(TypeError):
             ArenaBot(model_path="../other.json")
 
+    def test_auction_step(self):
+        game = new_session({"seed": 42, "bots": ["arena"]}).game
+        player = game.players[1]
+        game.phase = "auction"
+        game.auction = dict(lot=STATIONS[0], bid=13, leader=0, next=1, dropped=[False, False])
+        self.assertEqual(player.strategy.bid(game, player), {"type": "bid", "amount": 23})
+        game.auction["bid"] = player.cash - 9
+        self.assertEqual(player.strategy.bid(game, player), {"type": "pass"})
+
     def test_auction_without_purchase_money(self):
         players = [
             BotConfig(name, name, {}).create(i, 111) for i, name in enumerate(("arena", "math"))

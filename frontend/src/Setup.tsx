@@ -14,7 +14,7 @@ const descriptions: Record<string, string> = {
   random: 'Решает случайно, покупать ли участок, делать ставку или пасовать.',
   hunter: 'После 20-го раунда перехватывает участки, нужные игроку с наименьшим капиталом.',
   arena: 'Оценивает ходы с помощью модели, обученной на партиях ботов.',
-  llm: 'Следует вашей инструкции. Если модель недоступна или лимит исчерпан, её заменит опытный бот.',
+  llm: 'Учитывает вашу инструкцию при выборе хода. На ответ может уйти несколько секунд.',
 };
 
 type Props = {
@@ -23,19 +23,6 @@ type Props = {
   theme: string;
   onStart: (options: Requests['new']) => void;
 };
-
-function BotName({index, placeholder}: {index:number; placeholder:string}) {
-  const [name, setName] = useState('');
-  return <details>
-    <summary>
-      <span className="name-preview">{name.trim() ? name.trim() + ' · изменить имя' : 'Задать имя'}</span>
-      <span className="name-edit">Имя соперника</span>
-    </summary>
-    <input aria-label={'Имя соперника ' + (index + 1)} name="name" maxLength={24}
-      value={name} onChange={event => setName(event.target.value)}
-      placeholder={placeholder} autoComplete="off" />
-  </details>;
-}
 
 export default function Setup({ catalog, busy, theme, onStart }: Props) {
   const [count, setCount] = useState(1);
@@ -74,17 +61,19 @@ export default function Setup({ catalog, busy, theme, onStart }: Props) {
         </div>
       </div>
       <div className="seat">
-        <label className="seat-name" htmlFor="human-name"><Token id={0} />Ваше имя</label>
-        <input id="human-name" name="name" maxLength={24} placeholder="Вы" autoComplete="off" />
+        <label className="seat-name" htmlFor="human-name"><Token id={0} /></label>
+        <input id="human-name" aria-label="Ваше имя" name="name" maxLength={24} placeholder="Вы" autoComplete="off" />
         <p>Вы ходите первым.</p>
       </div>
       {selected.map((code, i) => {
-        const label = 'Соперник ' + (i + 1);
         const duplicate = selected.filter(c => c === code).length > 1;
         const suffix = duplicate ? ' ' + selected.slice(0, i + 1).filter(c => c === code).length : '';
         return <div key={i} className="seat">
-          <label className="seat-name" htmlFor={'bot-' + i}><Token id={i+1} />{label}</label>
-          <select id={'bot-' + i} aria-describedby={'bot-info-' + i} value={code} onChange={event => {
+          <label className="seat-name" htmlFor={'name-' + i}><Token id={i+1} /></label>
+          <input id={'name-' + i} aria-label={'Имя соперника ' + (i + 1)} name="name" maxLength={24}
+            placeholder={code === 'llm' ? 'Агент' : catalog.bots[code] + suffix} autoComplete="off" />
+          <select id={'bot-' + i} aria-label={'Стратегия соперника ' + (i + 1)}
+            aria-describedby={'bot-info-' + i} value={code} onChange={event => {
             const value = event.target.value;
             setBots(bots.map((bot, j) => i === j ? value : bot));
           }}>
@@ -95,10 +84,9 @@ export default function Setup({ catalog, busy, theme, onStart }: Props) {
           </select>
           <div className="bot-info">
             <p id={'bot-info-' + i} aria-live="polite">{descriptions[code]}</p>
-            <BotName index={i} placeholder={catalog.bots[code] + suffix} />
           </div>
           {code === 'llm' && <><AgentSettings index={i} />
-            <p>Промпт и данные партии передаются через OpenRouter. Не указывайте личные данные.</p></>}
+            <p className="bot-info">Промпт и данные партии передаются через OpenRouter. Не указывайте личные данные.</p></>}
         </div>;
       })}
       <div className="launch">

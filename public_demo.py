@@ -3,6 +3,7 @@ import json
 import os
 import re
 from gzip import compress
+from hashlib import sha256
 from threading import Lock
 from functools import lru_cache
 from io import BytesIO
@@ -55,6 +56,14 @@ if not catalog["llm_available"] or remaining <= 0:
     del catalog["bots"]["llm"]
 files = {path: (file.read_bytes(), mime) for path, (file, mime) in play.FILES.items() if file.is_file()}
 files["/qr"] = ((play.ROOT / "qr.html").read_bytes(), "text/html; charset=utf-8")
+# Новая сборка сразу подхватывается и в браузерах, где уже открывали игру.
+if "/" in files:
+    html, content_type = files["/"]
+    for asset in ("/arena.js", "/arena.css", "/theme.css"):
+        if asset in files:
+            version = sha256(files[asset][0]).hexdigest()[:12]
+            html = html.replace(f'"{asset}"'.encode(), f'"{asset}?v={version}"'.encode())
+    files["/"] = (html, content_type)
 packed = {path: compress(data) for path, (data, mime) in files.items()
           if mime.startswith("text/") or mime == "image/svg+xml"}
 
